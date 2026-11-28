@@ -4463,6 +4463,13 @@ function refreshHandicapCut() {
   const cut = handicapCutNow();
   const wasPaused = lastHandicapPausedSeen;
   lastHandicapPausedSeen = handicapPaused();
+  // 一時解除を押したら、かかっている途中のミュート（押下・読み上げ再開の無音）もすぐ解く（UC指摘 2026-11-29「解除を押してから謎にミュート」）
+  if (lastHandicapPausedSeen && !wasPaused) {
+    handicapMuteUntilMs = 0;
+    const t = audioCtx ? audioCtx.currentTime + 0.03 : 0;
+    for (const b of peerBoosts.values()) if ((b.muteUntil || 0) > t) b.muteUntil = t;
+    if (cut === lastHandicapCut) { applyAllPeerVolumes(); updateHandicapBadge(); return; }
+  }
   if (cut === lastHandicapCut) return;
   handicapResuming = lastHandicapCut === true && !cut; // 押下・回答から読み上げ再開に戻った瞬間だけミュート（ハンデ＋4秒）
   // 「ハンデを再開」ボタンで戻したときは待たせずすぐ遅れを戻す（直前の数秒がもう一度聞こえるが無音にはしない。UC要望 2026-11-29）
