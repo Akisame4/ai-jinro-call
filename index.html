@@ -4397,6 +4397,8 @@ function stopPeerBoost(id) {
 // その人の端末でだけ相手の音声（声・声に混ざったイントロ曲・画面共有の音）をDelayNodeで遅らせて鳴らす。
 // 映像・効果音（各端末で鳴らしている）・録画の音（audioDest）は遅らせない。早押しがオンの間だけ効く
 const HANDICAP_MAX_SEC = 10;
+// 押された瞬間：まず声を消してから遅れをなくす。読む人が止まるまでの読みの続きが聞こえないよう、この秒数は無音（UC要望 2026-11-29）
+const HANDICAP_CUT_MUTE_SEC = 2;
 const HANDICAP_RESUME_EXTRA_SEC = 4; // 読み上げ再開時のミュート＝ハンデの秒数＋この秒数（UC要望 2026-11-29、3秒固定では問い読みが聞こえた）
 function handicapSecOf(v) {
   const n = Number(v);
@@ -4408,11 +4410,13 @@ function myHandicapSec() {
 }
 // 誰かが押した瞬間（回答中・判定中も）は遅れをなくす：遅れて溜まっている問題文の続きを捨てて、回答はリアルタイムで聞かせる。
 // 読み上げ再開（誤答→続き・次の問題）で遅れを戻すときは、もう聞いた部分が繰り返されないようその秒数だけ無音にする（UC要望 2026-11-28）
+let handicapSelfPressPhase = null; // 自分が押した瞬間（Firebaseに届く前）から切るため
 function handicapCutNow() {
-  return buzzState.status !== "open" || Object.keys(buzzCurrentPresses()).length > 0;
+  return buzzState.status !== "open" || handicapSelfPressPhase === buzzState.phase || Object.keys(buzzCurrentPresses()).length > 0;
 }
 let lastHandicapCut = null;
 let handicapResuming = false;
+let handicapSecFromCut = false;
 // 本人の画面上部に出すハンデ表示：遅れて聞こえる／回答中はリアルタイム／再開ミュートの残り秒数
 let handicapMuteUntilMs = 0;
 let handicapBadgeTimer = null;
@@ -4436,8 +4440,9 @@ function refreshHandicapCut() {
   const cut = handicapCutNow();
   if (cut === lastHandicapCut) return;
   handicapResuming = lastHandicapCut === true && !cut; // 押下・回答から読み上げ再開に戻った瞬間だけミュート（ハンデ＋4秒）
+  handicapSecFromCut = lastHandicapCut === false && cut; // 出題中→押された瞬間
   lastHandicapCut = cut;
-  try { if (myHandicapSec() || peerBoosts.size) applyAllPeerVolumes(); } finally { handicapResuming = false; }
+  try { if (myHandicapSec() || peerBoosts.size) applyAllPeerVolumes(); } finally { handicapResuming = false; handicapSecFromCut = false; }
   updateHandicapBadge();
 }
 function decodeFbKeySafe(k) { try { return decodeURIComponent(k); } catch (e) { return k; } }
@@ -4504,13 +4509,19 @@ function applyPeerVolume(id) {
   const cur = b.curDelay || 0;
   if (target !== cur) {
     b.delay.delayTime.cancelScheduledValues(now);
-    b.delay.delayTime.setValueAtTime(target, now); // 下げる＝溜まった分を捨てる／上げる＝下で無音にする
+    // 下げる＝溜まった分を捨てる／上げる＝下で無音にする。ゲインを0にした少し後に切り替える（音を切るのが先）
+    b.delay.delayTime.setValueAtTime(target, now + 0.02);
     b.curDelay = target;
     // 戻すとき：ハンデの秒数＋HANDICAP_RESUME_EXTRA_SEC秒 声を消し、その間に遅れを戻す（UC要望 2026-11-29）
     // 初めて設定したとき・秒数を変えたときは再開用のミュートをしない（遅れを増やした分だけ。新しく作った経路は中身が空なのでそもそも繰り返さない）
     const muteSec = handicapResuming ? target + HANDICAP_RESUME_EXTRA_SEC : (b.fresh ? 0 : target - cur);
-    b.muteUntil = target > cur ? now + muteSec : now + 0.03; // 下げるときは切り替えのプツッだけ消す
-    if (handicapResuming && target > cur) handicapMuteUntilMs = Math.max(handicapMuteUntilMs, Date.now() + muteSec * 1000);
+    if (target > cur) {
+      b.muteUntil = now + muteSec;
+      if (handicapResuming) handicapMuteUntilMs = Math.max(handicapMuteUntilMs, Date.now() + muteSec * 1000);
+    } else {
+      b.muteUntil = now + (handicapSecFromCut ? HANDICAP_CUT_MUTE_SEC : 0.03); // 押された瞬間はすぐ無音にする
+      if (handicapSecFromCut) handicapMuteUntilMs = Math.max(handicapMuteUntilMs, Date.now() + HANDICAP_CUT_MUTE_SEC * 1000);
+    }
   }
   b.fresh = false;
   const vol = el.muted ? 0 : v / 100;
@@ -5865,6 +5876,7 @@ function listenBuzzer() {
   });
   onValue(ref(db, `rooms/${ROOM_ID}/buzzer/presses`), (snap) => {
     buzzPresses = snap.val() || {};
+    if (buzzListenersReady.state) refreshHandicapCut();
     handleNewBuzzPresses();
     startBuzzWindowIfNeeded();
     renderBuzzer();
@@ -5901,6 +5913,8 @@ async function pressBuzzer() {
   const at = buzzServerNow(); // 押した瞬間の時刻（ネットワーク遅延の影響を受けない）
   const phase = buzzState.phase;
   buzzBtn.disabled = true;
+  handicapSelfPressPhase = phase;
+  refreshHandicapCut(); // ハンデ中なら何より先に音を切る
   // 押した本人にはネットワーク往復を待たずに即座に鳴らす
   buzzSeenPresses.add(`${phase}:${myId}`);
   announceBuzzPress(phase, myId);
@@ -6060,6 +6074,7 @@ function onBuzzDataMessage(fromId, raw) {
   (buzzFastPresses[msg.phase] = buzzFastPresses[msg.phase] || {})[fromId] = {
     at: msg.at, name: String(msg.name || members[fromId]?.name || ""), team: String(msg.team || "")
   };
+  if (buzzListenersReady.state) refreshHandicapCut(); // ハンデ中なら何より先に音を切る
   handleNewBuzzPresses();
   startBuzzWindowIfNeeded();
   renderBuzzer();
