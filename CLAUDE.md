@@ -6,7 +6,7 @@ YouTube企画の撮影用WebRTCビデオ通話アプリ。単一HTMLファイル
 ## 画面の構成（2026-10-09 UC要望で組み直し）
 
 機能を足すたびに縦に積んでいてわかりにくかったため、配信・収録ツール（StreamYard・OBS・Riverside）の形を参考に組み直した。UCとUI案（claude.aiのDesignキャンバス「撮影ツール UI案」）で形を決めてから実装。
-- **上のバー（`#topBar`）**：今の状態だけ。ルームと人数（`#roomChip`）、録画中のチップ（`#recIndicator`）、全画面・別ウィンドウのボタン。その下にレイアウト同期の通知（`#layoutSyncPanel`。許可/拒否ボタンがあるので帯のまま）。
+- **上のバー（`#topBar`）**：今の状態だけ。ルームと人数（`#roomChip`）、録画中のチップ（`#recIndicator`）、全画面・別ウィンドウのボタン。その下にレイアウト同期の通知（`#layoutSyncPanel`。許可/拒否ボタンがあるので帯のまま）。レイアウト同期は毎回使うので帯・申請ボタン（`#layoutSyncBtn`、横いっぱい）は鮮やかな緑、リーダー中の「同期を終了」は赤（UC要望 2026-11-29、dailiesで緑を選択）。
 - **真ん中（`#stageArea`）**：配置エリア。16:9のまま画面の高さに収まる幅にする（`width: min(100%, calc((100vh - 上 - 下 - 余白) * 16/9))`）。`#callScreen`は`display:flex`の縦並び・高さ100vh（入室時に`callScreen.style.display = "flex"`）。
 - **右のパネル（`#sidePanel`）**：タブ「参加者／早押し／サイコロ／配置／背景・枠／録画」（`.sideTab[data-tab]`→`.sidePane[data-pane]`、`showSideTab`、最後のタブはlocalStorage `sideTab`）。
   - 参加者：1人＝1枚のカード（`.pRow`、ドラッグで並び替えは従来どおり`swapOrder`）。マイク・カメラ・聞こえる音量だけ出し、枠ON/OFF・重なり順・ズーム・反転・共有の終了は「…」（`.pMore`、開いているものは`openMoreKeys`で再描画後も開いたまま）。

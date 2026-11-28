@@ -419,6 +419,14 @@
   .chip { font-size: 12px; color: var(--muted); padding: 3px 10px; border: 1px solid var(--line2); border-radius: 999px; white-space: nowrap; }
   #recIndicator.recChip { display: none; color: #fff; background: #8f1d22; border-color: #8f1d22; font-weight: bold; }
   #layoutSyncPanel { flex: none; }
+  /* レイアウト同期は毎回使うので目立たせる（UC要望 2026-11-29、dailiesで緑を選択） */
+  #layoutSyncBtn { width: 100%; padding: 12px; font-size: 16px; font-weight: bold; background: #1f9d55; border: 2px solid #4ee08a; color: #fff; box-shadow: 0 0 12px rgba(78,224,138,.45); }
+  #layoutSyncBtn:hover { background: #25b863; }
+  #layoutSyncBtn.active { background: #c0392b; border-color: #ff7b6b; color: #fff; box-shadow: 0 0 12px rgba(255,123,107,.45); }
+  #layoutSyncBtn:disabled { background: #1c1f25; color: #6b7280; border-color: var(--line); box-shadow: none; }
+  #layoutSyncPanel { background: #1f9d55; color: #fff; font-size: 15px; font-weight: bold; padding: 10px 16px; border-bottom: 2px solid #4ee08a; }
+  #layoutSyncPanel button.small { background: #fff; color: #14532d; font-weight: bold; font-size: 14px; padding: 6px 16px; border: none; }
+  #layoutSyncPanel button.small.reject { background: #7a3a2f; color: #fff; }
   #joinError:empty { display: none; }
 
   #workArea { flex: 1; min-height: 0; display: flex; }
