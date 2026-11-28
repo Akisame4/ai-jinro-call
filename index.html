@@ -4436,7 +4436,8 @@ function handicapCutNow() {
   return handicapPaused() || buzzState.status !== "open" || handicapSelfPressPhase === buzzState.phase || Object.keys(buzzCurrentPresses()).length > 0;
 }
 let lastHandicapCut = null;
-let handicapResuming = false;
+let handicapResuming = false; // false / true（読み上げ再開）/ "pause"（一時解除からの再開）
+let lastHandicapPausedSeen = false;
 let handicapSecFromCut = false;
 // 本人の画面上部に出すハンデ表示：遅れて聞こえる／回答中はリアルタイム／再開ミュートの残り秒数
 let handicapMuteUntilMs = 0;
@@ -4460,8 +4461,12 @@ function updateHandicapBadge() {
 }
 function refreshHandicapCut() {
   const cut = handicapCutNow();
+  const wasPaused = lastHandicapPausedSeen;
+  lastHandicapPausedSeen = handicapPaused();
   if (cut === lastHandicapCut) return;
   handicapResuming = lastHandicapCut === true && !cut; // 押下・回答から読み上げ再開に戻った瞬間だけミュート（ハンデ＋4秒）
+  // 「ハンデを再開」ボタンで戻したときは待たせずすぐ遅れを戻す（直前の数秒がもう一度聞こえるが無音にはしない。UC要望 2026-11-29）
+  if (handicapResuming && wasPaused) { handicapResuming = "pause"; handicapMuteUntilMs = 0; }
   handicapSecFromCut = lastHandicapCut === false && cut && !handicapPaused(); // 出題中→押された瞬間（一時解除のときは無音を挟まない）
   lastHandicapCut = cut;
   try { if (myHandicapSec() || peerBoosts.size) applyAllPeerVolumes(); } finally { handicapResuming = false; handicapSecFromCut = false; }
@@ -4536,7 +4541,8 @@ function applyPeerVolume(id) {
     b.curDelay = target;
     // 戻すとき：ハンデの秒数＋HANDICAP_RESUME_EXTRA_SEC秒 声を消し、その間に遅れを戻す（UC要望 2026-11-29）
     // 初めて設定したとき・秒数を変えたときは再開用のミュートをしない（遅れを増やした分だけ。新しく作った経路は中身が空なのでそもそも繰り返さない）
-    const muteSec = handicapResuming ? target + HANDICAP_RESUME_EXTRA_SEC : (b.fresh ? 0 : target - cur);
+    const muteSec = handicapResuming === "pause" ? 0.03
+      : handicapResuming ? target + HANDICAP_RESUME_EXTRA_SEC : (b.fresh ? 0 : target - cur);
     if (target > cur) {
       b.muteUntil = now + muteSec;
       if (handicapResuming) handicapMuteUntilMs = Math.max(handicapMuteUntilMs, Date.now() + muteSec * 1000);
