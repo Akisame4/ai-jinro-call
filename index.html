@@ -296,6 +296,8 @@
   #buzzRoleRow { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; font-size: 13px; }
   #buzzHostInfo b { color: #ffd54f; }
   #buzzHandicapNote { color: #ffb84d; font-weight: bold; }
+  #buzzHandicapPauseBtn { width: 100%; font-weight: bold; }
+  #buzzHandicapPauseBtn.paused { background: #1f9d55; border-color: #4ee08a; color: #fff; }
   /* ハンデ中の本人にだけ出す表示（画面上部中央に固定。videoGridの外なので録画・配置エリア窓には映らない） */
   #handicapBadge {
     position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 9000; pointer-events: none;
@@ -701,6 +703,9 @@
                 <button id="buzzWrongBtn">× 不正解</button>
                 <button id="buzzRetryBtn" title="問題番号はそのままで、押した記録・回答権を消して全員押し直しにします（得点は変わりません）">↺ 押し直し</button>
                 <button id="buzzResetBtn">▶ 次の問題へ</button>
+              </div>
+              <div class="buzzHostRow" id="buzzHandicapPauseRow" style="display:none;">
+                <button id="buzzHandicapPauseBtn" title="回答のあとの雑談などで、ハンデの人にも遅れなしで聞こえるようにします。問題を読む前に「ハンデを再開」を押してください">⏸ ハンデを一時解除</button>
               </div>
               <div class="buzzHostRow buzzClearRow">
                 <button class="small" id="buzzClearScoresBtn" title="全員のスコアと記録を消して1問目に戻します（誤操作防止のため2回押しで実行）">スコアを全消去</button>
@@ -1326,6 +1331,12 @@ const buzzTeamLabel = document.getElementById("buzzTeamLabel");
 const buzzTeamInput = document.getElementById("buzzTeamInput");
 const buzzRuleSummary = document.getElementById("buzzRuleSummary");
 const buzzHandicapNote = document.getElementById("buzzHandicapNote");
+const buzzHandicapPauseRow = document.getElementById("buzzHandicapPauseRow");
+const buzzHandicapPauseBtn = document.getElementById("buzzHandicapPauseBtn");
+buzzHandicapPauseBtn.addEventListener("click", () => {
+  if (!isRoomHost()) return;
+  set(ref(db, `rooms/${ROOM_ID}/buzzer/config/handicapPaused`), handicapPaused() ? null : true);
+});
 const buzzHandicapList = document.getElementById("buzzHandicapList");
 const buzzPressTable = document.getElementById("buzzPressTable");
 const buzzScoreTable = document.getElementById("buzzScoreTable");
@@ -4419,8 +4430,10 @@ function myHandicapSec() {
 // 誰かが押した瞬間（回答中・判定中も）は遅れをなくす：遅れて溜まっている問題文の続きを捨てて、回答はリアルタイムで聞かせる。
 // 読み上げ再開（誤答→続き・次の問題）で遅れを戻すときは、もう聞いた部分が繰り返されないようその秒数だけ無音にする（UC要望 2026-11-28）
 let handicapSelfPressPhase = null; // 自分が押した瞬間（Firebaseに届く前）から切るため
+// ホストの「ハンデを一時解除」（buzzer/config/handicapPaused）中も遅れなし。再開は読み上げ再開と同じ扱い（ハンデ＋4秒ミュート）（UC要望 2026-11-29）
+function handicapPaused() { return !!buzzConfig.handicapPaused; }
 function handicapCutNow() {
-  return buzzState.status !== "open" || handicapSelfPressPhase === buzzState.phase || Object.keys(buzzCurrentPresses()).length > 0;
+  return handicapPaused() || buzzState.status !== "open" || handicapSelfPressPhase === buzzState.phase || Object.keys(buzzCurrentPresses()).length > 0;
 }
 let lastHandicapCut = null;
 let handicapResuming = false;
@@ -4437,6 +4450,7 @@ function updateHandicapBadge() {
   let text = "", cls = "";
   if (!sec) text = "";
   else if (muteLeft > 0) { text = `🔇 ハンデ：ミュート中 あと${muteLeft}秒`; cls = "muted"; }
+  else if (handicapPaused()) { text = "🐢 ハンデ一時解除中（遅れなし）"; cls = "live"; }
   else if (handicapCutNow()) { text = "🐢 ハンデ中（いまは遅れなし）"; cls = "live"; }
   else text = `🐢 ハンデ中：みんなの声が${sec}秒遅れて聞こえます`;
   el.textContent = text;
@@ -4448,7 +4462,7 @@ function refreshHandicapCut() {
   const cut = handicapCutNow();
   if (cut === lastHandicapCut) return;
   handicapResuming = lastHandicapCut === true && !cut; // 押下・回答から読み上げ再開に戻った瞬間だけミュート（ハンデ＋4秒）
-  handicapSecFromCut = lastHandicapCut === false && cut; // 出題中→押された瞬間
+  handicapSecFromCut = lastHandicapCut === false && cut && !handicapPaused(); // 出題中→押された瞬間（一時解除のときは無音を挟まない）
   lastHandicapCut = cut;
   try { if (myHandicapSec() || peerBoosts.size) applyAllPeerVolumes(); } finally { handicapResuming = false; handicapSecFromCut = false; }
   updateHandicapBadge();
@@ -6378,6 +6392,10 @@ function renderBuzzer() {
   const mySec = myHandicapSec();
   buzzHandicapNote.style.display = mySec > 0 ? "" : "none";
   buzzHandicapNote.textContent = mySec > 0 ? `🐢 ハンデ中：みんなの声が${mySec}秒遅れて聞こえます` : "";
+  const anyHandicap = hc.length > 0;
+  buzzHandicapPauseRow.style.display = host && anyHandicap ? "" : "none";
+  buzzHandicapPauseBtn.textContent = handicapPaused() ? "▶ ハンデを再開（問題を読む前に）" : "⏸ ハンデを一時解除";
+  buzzHandicapPauseBtn.classList.toggle("paused", handicapPaused());
   updateHandicapBadge();
   renderHandicapList(host);
   buzzRuleSummary.textContent = `ルール: ${rules.join(" / ")}`;
