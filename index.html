@@ -340,7 +340,19 @@
     50% { box-shadow: 0 0 0 6px #ff2d55, 0 0 20px 8px rgba(255,45,85,0.6); }
   }
   #videoGrid:not(.hideBuzzFx) .tile.buzzAnswer { animation: buzzAnswerBlink 0.8s ease-in-out infinite; z-index: 50 !important; }
-  #videoGrid.buzzFocus:not(.hideBuzzFx) .tile:not(.buzzAnswer):not(.screenTile) { filter: brightness(0.38); }
+  #videoGrid.buzzFocus:not(.hideBuzzFx) .tile:not(.buzzAnswer):not(.screenTile):not(.timerTile) { filter: brightness(0.38); }
+  /* タイマーのタイル（キャンバスの映像。名前・通信状況・枠は出さない） */
+  .tile.timerTile .nameLabel, .tile.timerTile .statsLine, .tile.timerTile .frameOverlay { display: none !important; }
+  #timerReadout { font-size: 44px; font-weight: bold; text-align: center; font-variant-numeric: tabular-nums; padding: 6px 0; border-radius: 10px; background: #0b0c10; border: 1px solid var(--line); }
+  #timerReadout.low { color: #ff5252; }
+  #timerReadout small { display: block; font-size: 12px; font-weight: normal; color: var(--muted); }
+  .timerTimeRow input { width: 64px; }
+  .timerPresets { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+  .timerMainBtns { display: grid; grid-template-columns: 2fr 1fr; gap: 6px; }
+  .timerMainBtns button { padding: 10px 0; font-size: 15px; font-weight: bold; }
+  #timerStartBtn { background: #1f9d55; border-color: #4ee08a; color: #fff; }
+  #timerStartBtn.pause { background: #b9770e; border-color: #f0b04a; }
+  .timerAddBtns { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
   #buzzCutin {
     position: absolute; left: 0; right: 0; bottom: 12%; z-index: 9000; pointer-events: none;
     text-align: center; line-height: 1.2; display: none;
@@ -449,7 +461,7 @@
   .lookPreview.portrait { aspect-ratio: 9 / 16; max-height: 220px; margin: 0 auto; }
 
   #sidePanel { width: 390px; flex: none; display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--line); min-height: 0; }
-  #sideTabs { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); border-bottom: 1px solid var(--line); flex: none; }
+  #sideTabs { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-bottom: 1px solid var(--line); flex: none; }
   .sideTab {
     display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 0 7px; font-size: 11px;
     background: transparent; border: 0; border-radius: 0; color: var(--muted); border-bottom: 3px solid transparent;
@@ -657,6 +669,7 @@
         <button class="sideTab" data-tab="dice"><span class="tabIcon">🎲</span>サイコロ</button>
         <button class="sideTab" data-tab="layout"><span class="tabIcon">▦</span>配置</button>
         <button class="sideTab" data-tab="look"><span class="tabIcon">🖼</span>背景・枠</button>
+        <button class="sideTab" data-tab="timer"><span class="tabIcon">⏱</span>タイマー</button>
         <button class="sideTab" data-tab="rec"><span class="tabIcon">⏺</span>録画</button>
       </nav>
       <div id="sideBody">
@@ -755,6 +768,36 @@
             <h3>配置エリアに出すもの（この端末だけ）</h3>
             <label class="switchRow">早押しの演出<input type="checkbox" class="mirrorOf" data-of="buzzFxToggle" checked></label>
             <label class="switchRow">○×をカメラに<input type="checkbox" class="mirrorOf" data-of="mbBadgeToggle" checked></label>
+          </div>
+        </section>
+
+        <section class="sidePane" data-pane="timer" id="timerPanel">
+          <div class="paneHead"><h2>タイマー</h2><span id="timerHostNote" class="hint"></span></div>
+          <div id="timerReadout">0:00<small>タイマーは出ていません</small></div>
+          <div id="timerHostControls" style="display:none;">
+            <label class="switchRow">配置エリアにタイマーを出す（全員の画面・録画に写ります）<input type="checkbox" id="timerShowToggle"></label>
+            <div class="card">
+              <h3>時間</h3>
+              <div class="cardRow timerTimeRow"><input type="number" id="timerMinInput" min="0" max="99" step="1" value="3"> 分 <input type="number" id="timerSecInput" min="0" max="59" step="1" value="0"> 秒</div>
+              <div class="timerPresets">
+                <button class="small" data-timer-preset="10">10秒</button>
+                <button class="small" data-timer-preset="30">30秒</button>
+                <button class="small" data-timer-preset="60">1分</button>
+                <button class="small" data-timer-preset="180">3分</button>
+                <button class="small" data-timer-preset="300">5分</button>
+              </div>
+            </div>
+            <div class="timerMainBtns">
+              <button id="timerStartBtn">▶ スタート</button>
+              <button id="timerResetBtn" title="止めて、設定した時間に戻します">↺ リセット</button>
+            </div>
+            <div class="timerAddBtns">
+              <button class="small" data-timer-add="-60">−1分</button>
+              <button class="small" data-timer-add="-10">−10秒</button>
+              <button class="small" data-timer-add="10">＋10秒</button>
+              <button class="small" data-timer-add="60">＋1分</button>
+            </div>
+            <span class="hint">0になると全員の画面で終了の音が鳴ります。タイマーのタイルは配置エリアでドラッグして動かし、角で大きさを変えられます（レイアウト同期・録画にも反映）。</span>
           </div>
         </section>
 
@@ -1077,9 +1120,11 @@ const audioSourceNodes = new Map(); // id -> MediaStreamAudioSourceNode
 let recordCanvas = null;
 let recordLoopId = null;
 let recordLoopWin = window;
-// 配置エリアの別ウィンドウ表示とスコアボードタイル（関数より先に宣言しておく。読み込み中に呼ばれても参照できるように）
+// 配置エリアの別ウィンドウ表示とタイマーのタイル（関数より先に宣言しておく。読み込み中に呼ばれても参照できるように）
 let gridPopupWin = null;
 let gridPopped = false;
+const TIMER_KEY = "timer";
+let timerState = { on: false, setMs: 180000, durationMs: 180000, running: false, endsAt: null, remainMs: 180000 };
 
 // マイクのノイズ抑制（RNNoise）。声とタイピング音を波形の特徴から区別して、
 // 発話中でもタイピング音だけを抑えられる（単純な音量ゲートでは発話中は抑制できないため）
@@ -2262,6 +2307,7 @@ async function joinRoom(name) {
   });
   listenBuzzer();
   listenDice();
+  listenTimer();
   listenWhiteboard();
   pruneWhiteboard();
   listenMemberFrames();
@@ -3074,6 +3120,7 @@ function savePositions() {
 }
 function defaultPos(index) {
   if (isPortraitStage()) {
+    if (index >= MAX_PEERS && slotByName[TIMER_KEY] === index) return timerDefaultPos();
     // 縦向き：カメラは2列で中央に（1〜6人目は3段、7〜10人目は上下に1段ずつ）、画面共有・スコアボードは上の方に大きめに重ねる
     if (index >= MAX_PEERS) {
       const k = (index - MAX_PEERS) % 4;
@@ -3084,6 +3131,7 @@ function defaultPos(index) {
     const top = index < 6 ? 26 + row * 16.5 : index < 8 ? 75.5 : 9.5;
     return { left: col * 50, top, width: 50 };
   }
+  if (index >= MAX_PEERS && slotByName[TIMER_KEY] === index) return timerDefaultPos();
   // カメラ枠（MAX_PEERS個・2段）より後ろの画面共有・スコアボードは、3段目だと配置エリアの外に出てしまうので
   // エリア中央付近に少しずつずらして重ねて置く（z-indexはスロット順で手前になる）
   if (index >= MAX_PEERS) {
@@ -3514,6 +3562,7 @@ function computeSlots() {
     stable: `s:${members[id]?.name || id}#${n}`,
     slot: { id, key: screenKey(id, n), kind: "screen", screenNum: n, name: members[id]?.name, sharing: true }
   })));
+  if (timerState.on) extras.push({ stable: TIMER_KEY, slot: { id: TIMER_KEY, key: TIMER_KEY, kind: "timer", name: "タイマー" } });
   changed = assignStickySlots(extras, MAX_PEERS, null, slots) || changed;
   if (changed) saveSlotByName();
   for (let i = 0; i < slots.length; i++) if (slots[i] === undefined) slots[i] = null;
@@ -4601,6 +4650,13 @@ function renderControls(slots) {
   const rowCls = (s) => `pRow${openMoreKeys.has(s.key) ? " open" : ""}`;
   for (const s of slots) {
     if (!s) continue;
+    if (s.kind === "timer") {
+      html += `<div class="${rowCls(s)}" data-key="${s.key}">
+        <div class="pMain"><span class="pName">⏱ タイマー</span>${moreBtn(s)}</div>
+        <div class="pMore">${orderBtns(s)}</div>
+      </div>`;
+      continue;
+    }
     if (s.kind === "screen") {
       const sa = screenAudioCells(s);
       const stop = s.id === myId ? `<button class="small ctrlBtn" data-action="stopShare" data-num="${s.screenNum}" title="この画面の共有を終了">■ 終了</button>` : "";
@@ -4958,6 +5014,7 @@ function disconnectAudioSource(id) {
 // 画面に見えている映像タイルの配置・サイズをそのままキャンバスに描画する
 // （ドラッグで並べた配置＝録画される絵、になるようにする）
 function drawRecordFrame() {
+  drawTimerCanvas(); // 裏に回ったタブでも録画のコマごとにタイマーの絵を進める
   const ctx = recordCanvas.getContext("2d");
   ctx.fillStyle = "#000";
   ctx.fillRect(0, 0, recordCanvas.width, recordCanvas.height);
@@ -6328,7 +6385,7 @@ function drawBuzzerOverlayOnCanvas(ctx, gridRect, scaleX, scaleY) {
 // 早押しで回答者がいる間、このタイルを暗くするか（回答者以外のカメラ。画面共有は暗くしない）
 function buzzDimsTile(tile) {
   return showBuzzFx && videoGrid.classList.contains("buzzFocus") && !videoGrid.classList.contains("hideBuzzFx")
-    && !tile.classList.contains("buzzAnswer") && !tile.classList.contains("screenTile");
+    && !tile.classList.contains("buzzAnswer") && !tile.classList.contains("screenTile") && !tile.classList.contains("timerTile");
 }
 
 function updateBuzzTimer() {
@@ -6356,6 +6413,7 @@ function updateBuzzTimer() {
 // ---- 表示 ----
 let buzzInitRequested = false;
 function renderBuzzer() {
+  try { renderTimerPanel(); } catch (e) {} // ホストが変わるとタイマーの操作を出す人も変わる（読み込み途中はまだ無い）
   if (!buzzListenersReady.state) return;
   refreshHandicapCut();
   const host = isRoomHost();
@@ -7035,6 +7093,230 @@ diceShowSecInput.addEventListener("change", () => {
   diceShowSecInput.value = diceShowSec;
   try { localStorage.setItem("diceShowSec", String(diceShowSec)); } catch (e) {}
 });
+
+// ---------- タイマー（配置エリアに出すカウントダウン。UC要望 2026-12-05「画面上に写せるタイマー機能」） ----------
+// rooms/{ROOM_ID}/timer: { on, setMs(ホストが決めた時間・リセットで戻る), durationMs(残りのバーの100%。±で延ばすと増える), running, endsAt(サーバー時刻ms・動いている間), remainMs(止まっている間の残り) }
+// 操作はホスト（司会）だけ。全員が同じ値を見て、各端末でcanvasに描いてcaptureStream()を映像タイルとして出す
+// （旧スコアボードと同じ仕組み。移動・サイズ変更・重なり順・レイアウト同期・合成録画にそのまま乗る）。
+// 0になったら各端末で終了の音（スピーカーと合成録画の音声）。
+const TIMER_STYLE = "A";
+const timerCanvas = document.createElement("canvas");
+timerCanvas.width = 1280;
+timerCanvas.height = 720;
+let timerStream = null;
+let timerTickId = null;
+let timerEndPlayedFor = null;
+let timerLastDrawKey = "";
+const timerReadout = document.getElementById("timerReadout");
+const timerHostControls = document.getElementById("timerHostControls");
+const timerHostNote = document.getElementById("timerHostNote");
+const timerShowToggle = document.getElementById("timerShowToggle");
+const timerMinInput = document.getElementById("timerMinInput");
+const timerSecInput = document.getElementById("timerSecInput");
+const timerStartBtn = document.getElementById("timerStartBtn");
+const timerResetBtn = document.getElementById("timerResetBtn");
+
+function timerDefaultPos() {
+  return isPortraitStage() ? { left: 30, top: 1.5, width: 40 } : { left: 40, top: 2, width: 20 };
+}
+function timerRemainMs(st = timerState) {
+  if (st.running && st.endsAt) return Math.max(0, st.endsAt - buzzServerNow());
+  return Math.max(0, st.remainMs ?? st.durationMs ?? 0);
+}
+function timerFormat(ms) {
+  const s = Math.ceil(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+function timerInputMs() {
+  const m = Math.max(0, Math.min(99, parseInt(timerMinInput.value, 10) || 0));
+  const s = Math.max(0, Math.min(59, parseInt(timerSecInput.value, 10) || 0));
+  return (m * 60 + s) * 1000;
+}
+function writeTimer(patch) {
+  if (!isRoomHost()) return;
+  const next = { ...timerState, ...patch };
+  set(ref(db, `rooms/${ROOM_ID}/timer`), {
+    on: !!next.on, setMs: next.setMs || 0, durationMs: next.durationMs || 0, running: !!next.running,
+    endsAt: next.running ? next.endsAt : null, remainMs: next.running ? null : Math.max(0, next.remainMs ?? 0)
+  }).catch((e) => console.warn("timer write failed", e));
+}
+
+timerShowToggle.addEventListener("change", () => writeTimer({ on: timerShowToggle.checked }));
+function timerSetDuration(ms) {
+  if (timerState.running) return;
+  writeTimer({ setMs: ms, durationMs: ms, remainMs: ms });
+}
+timerMinInput.addEventListener("change", () => timerSetDuration(timerInputMs()));
+timerSecInput.addEventListener("change", () => timerSetDuration(timerInputMs()));
+document.querySelectorAll("[data-timer-preset]").forEach((b) => b.addEventListener("click", () => {
+  const sec = parseInt(b.dataset.timerPreset, 10);
+  timerMinInput.value = Math.floor(sec / 60);
+  timerSecInput.value = sec % 60;
+  timerSetDuration(sec * 1000);
+}));
+timerStartBtn.addEventListener("click", () => {
+  if (timerState.running && timerRemainMs() > 0) { // 一時停止
+    writeTimer({ running: false, remainMs: timerRemainMs() });
+    return;
+  }
+  let remain = timerState.running ? 0 : timerRemainMs();
+  let dur = timerState.durationMs;
+  if (remain <= 0) remain = dur = timerState.setMs; // 0まで行った後は設定した時間からやり直す
+  if (remain <= 0) return;
+  writeTimer({ on: true, running: true, durationMs: dur, endsAt: buzzServerNow() + remain });
+});
+timerResetBtn.addEventListener("click", () => {
+  const ms = timerState.setMs;
+  writeTimer({ running: false, durationMs: ms, remainMs: ms });
+});
+document.querySelectorAll("[data-timer-add]").forEach((b) => b.addEventListener("click", () => {
+  const add = parseInt(b.dataset.timerAdd, 10) * 1000;
+  const remain = Math.max(0, timerRemainMs() + add);
+  const dur = Math.max(timerState.durationMs || 0, remain); // 進み具合のバーが100%を超えないように
+  if (timerState.running && timerRemainMs() > 0) writeTimer({ endsAt: buzzServerNow() + remain, durationMs: dur });
+  else writeTimer({ running: false, remainMs: remain, durationMs: dur });
+}));
+
+function listenTimer() {
+  onValue(ref(db, `rooms/${ROOM_ID}/timer`), (snap) => {
+    const v = snap.val() || {};
+    const wasOn = timerState.on;
+    timerState = {
+      on: !!v.on, setMs: v.setMs ?? v.durationMs ?? 180000, durationMs: v.durationMs ?? 180000, running: !!v.running,
+      endsAt: v.endsAt ?? null, remainMs: v.remainMs ?? v.durationMs ?? 180000
+    };
+    if (timerState.on) {
+      if (!timerStream) timerStream = timerCanvas.captureStream();
+      if (!gridEl(`tile-${TIMER_KEY}`)) {
+        createVideoTile(TIMER_KEY, "タイマー", false);
+        const tile = gridEl(`tile-${TIMER_KEY}`);
+        tile.classList.add("timerTile", "frameOff"); // frameOff：合成録画にも枠を描かない
+        const video = gridEl(`video-${TIMER_KEY}`);
+        video.muted = true;
+        video.srcObject = timerStream;
+        video.play().catch(() => {});
+      }
+    } else {
+      removeVideoTile(TIMER_KEY);
+    }
+    if (wasOn !== timerState.on) {
+      renderGrid();
+      renderControls(computeSlots());
+      if (isLayoutLeader()) publishLeaderLayout();
+    }
+    timerLastDrawKey = "";
+    renderTimerPanel();
+    timerTick();
+  });
+  if (!timerTickId) timerTickId = setInterval(timerTick, 100);
+}
+
+// パネルの表示（ホストかどうかで操作を出し分ける）。ホストが変わったときにも呼ぶ
+function renderTimerPanel() {
+  const host = isRoomHost();
+  timerHostControls.style.display = host ? "" : "none";
+  timerHostNote.textContent = host ? "" : "操作はホスト（司会）が行います";
+  timerShowToggle.checked = timerState.on;
+  const running = timerState.running && timerRemainMs() > 0;
+  const paused = !timerState.running && timerRemainMs() > 0 && timerRemainMs() !== timerState.setMs;
+  timerStartBtn.textContent = running ? "⏸ 一時停止" : timerState.running ? "▶ もう一度" : paused ? "▶ 再開" : "▶ スタート";
+  timerStartBtn.classList.toggle("pause", running);
+  timerMinInput.disabled = timerSecInput.disabled = running;
+  document.querySelectorAll("[data-timer-preset]").forEach((b) => (b.disabled = running));
+  if (!running && document.activeElement !== timerMinInput && document.activeElement !== timerSecInput) {
+    const sec = Math.round((timerState.setMs || 0) / 1000);
+    timerMinInput.value = Math.floor(sec / 60);
+    timerSecInput.value = sec % 60;
+  }
+}
+
+function timerTick() {
+  const remain = timerRemainMs();
+  const running = timerState.running && remain > 0;
+  // 終了の音：動いていて0になった瞬間に1回だけ（入室した時点で既に終わっていたものは鳴らさない）
+  if (timerState.running && remain <= 0 && timerEndPlayedFor !== timerState.endsAt) {
+    timerEndPlayedFor = timerState.endsAt;
+    if (buzzServerNow() - timerState.endsAt < 3000) {
+      playBuzzTones([
+        { f: 880, d: 0.18, type: "square", g: 0.15 }, { f: 1, d: 0.08, g: 0.0001 },
+        { f: 880, d: 0.18, type: "square", g: 0.15 }, { f: 1, d: 0.08, g: 0.0001 },
+        { f: 880, d: 0.6, type: "square", g: 0.15 }
+      ]);
+    }
+    renderTimerPanel();
+  }
+  const text = timerFormat(remain);
+  const status = running ? "" : timerState.running ? "終了" : remain > 0 && remain !== timerState.setMs ? "一時停止中" : "止まっています";
+  timerReadout.innerHTML = `${text}<small>${timerState.on ? status || "動いています" : "配置エリアには出ていません"}</small>`;
+  timerReadout.classList.toggle("low", (running && remain <= 10000) || (timerState.running && remain <= 0));
+  drawTimerCanvas();
+}
+
+// 文字幅の違う数字でも位置が揺れないように、数字は同じ幅の枠に1文字ずつ中央揃えで描く
+function drawTimerDigits(ctx, text, cx, cy, px, color) {
+  ctx.font = `bold ${px}px system-ui, "Segoe UI", sans-serif`;
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "center";
+  ctx.fillStyle = color;
+  const dw = Math.max(...[..."0123456789"].map((d) => ctx.measureText(d).width));
+  const cw = ctx.measureText(":").width * 1.1;
+  const total = [...text].reduce((a, ch) => a + (ch === ":" ? cw : dw), 0);
+  let x = cx - total / 2;
+  for (const ch of text) {
+    const w = ch === ":" ? cw : dw;
+    ctx.fillText(ch, x + w / 2, ch === ":" ? cy - px * 0.05 : cy);
+    x += w;
+  }
+}
+function drawTimerCanvas(style = TIMER_STYLE) {
+  if (!timerState.on) return;
+  const remain = timerRemainMs();
+  const dur = Math.max(1, timerState.durationMs || 1);
+  const frac = Math.max(0, Math.min(1, remain / dur));
+  const done = timerState.running && remain <= 0;
+  const sinceEnd = done ? buzzServerNow() - timerState.endsAt : 0;
+  const blinkOff = done && sinceEnd < 3000 && Math.floor(sinceEnd / 250) % 2 === 1; // 終わって3秒は点滅
+  const low = remain <= 10000 && (timerState.running || remain > 0) && remain < dur;
+  const text = timerFormat(remain);
+  // 見た目が変わるときだけ描き直す（バーは1000段階）
+  const key = `${style}|${text}|${low}|${done}|${blinkOff}|${Math.round(frac * 1000)}`;
+  if (key === timerLastDrawKey) return;
+  timerLastDrawKey = key;
+  const ctx = timerCanvas.getContext("2d");
+  const W = timerCanvas.width, H = timerCanvas.height;
+  const color = done || low ? "#ff5252" : "#ffffff";
+  const barColor = done || low ? "#ff5252" : "#4ee08a";
+  ctx.clearRect(0, 0, W, H);
+  if (style === "B") { // リング
+    ctx.fillStyle = "#101820"; ctx.fillRect(0, 0, W, H);
+    const r = H * 0.4, cx = W / 2, cy = H / 2;
+    ctx.lineWidth = 34; ctx.lineCap = "round";
+    ctx.strokeStyle = "#26323e";
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+    if (frac > 0) {
+      ctx.strokeStyle = barColor;
+      ctx.beginPath(); ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac); ctx.stroke();
+    }
+    if (!blinkOff) drawTimerDigits(ctx, text, cx, cy + 8, text.length > 4 ? 170 : 200, color);
+    return;
+  }
+  if (style === "C") { // 番組風（黄色い見出し＋数字）
+    ctx.fillStyle = "#101820"; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "#ffd54f"; ctx.fillRect(0, 0, W, 150);
+    ctx.fillStyle = "#1c1c1c"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.font = "bold 92px system-ui, sans-serif";
+    ctx.fillText("残り時間", W / 2, 78);
+    if (!blinkOff) drawTimerDigits(ctx, text, W / 2, 150 + (H - 150 - 60) / 2, text.length > 4 ? 300 : 360, color);
+    ctx.fillStyle = "#26323e"; ctx.fillRect(60, H - 60, W - 120, 24);
+    ctx.fillStyle = barColor; ctx.fillRect(60, H - 60, (W - 120) * frac, 24);
+    return;
+  }
+  // A：シンプル（大きな数字＋下に残りのバー）
+  ctx.fillStyle = "#101820"; ctx.fillRect(0, 0, W, H);
+  if (!blinkOff) drawTimerDigits(ctx, text, W / 2, H * 0.45, text.length > 4 ? 380 : 460, color);
+  ctx.fillStyle = "#26323e"; ctx.fillRect(0, H - 56, W, 56);
+  ctx.fillStyle = barColor; ctx.fillRect(0, H - 56, W * frac, 56);
+}
 
 function listenDice() {
   onValue(ref(db, `rooms/${ROOM_ID}/dice/config`), (snap) => {
