@@ -199,6 +199,13 @@ UC要望（2026-10-10）。「配置」タブの「画面の向き」で切り�
   - 録画中にタブを閉じる・再読み込みしようとすると`beforeunload`で確認を出す。録画開始の準備中は`recStarting`で二重開始を防ぐ。
   - テスト：puppeteerで録画中に`chrome://crash`へ移動するとタブが落ちる。開き直して案内から保存し、PyAVで通常のMP4（ftyp→moov）としてデコードできることを確認済み（途中で切ったファイルも）。
 
+## 人ごとの声（WAV）（UC要望 2026-12-12「参加者一人一人の声を別々のファイルで」。形式はUC指定でWAV、DaVinci Resolve無料版用）
+- 「録るもの」の「人ごとの声(WAV)」（`recTargetVoices`、既定OFF）。MP4の録画には手を入れず、同じ録画開始/停止で**横に**録る（`prepareVoiceRecording`→MP4の`start`直後に`beginVoiceRecording`、`stopRecording`から`stopVoiceRecording`）。これだけでも録れる（MP4なし）。
+- 1人1ファイル、48kHz・16bit・モノラル。ファイル名`YYYYMMDD_{名前}(声)_HH-MM.wav`、画面共有の音は`{名前}(画面の音[n])`。人の区別は名前（入り直しても同じファイルに続く）。
+- 中身：相手＝`connectAudioSource`の受信音声（混ぜる前。この端末に届いている音そのもの＝声のルームの影響を受ける、聞こえる音量・ハンデの遅れはかからない）。自分＝`ownVoiceTrack`（個人録画と同じ）。`connectAudioSource`から`voiceRecOnSource`ですぐつなぎ、1秒ごとの`voiceRecPoll`で抜けた人・自分の声のトラックの作り直しを拾う。
+- 全員のファイルは録画開始〜停止の同じ長さ（途中参加・抜けていた間は無音）。AudioWorklet（`VOICE_TAP_SRC`）が`currentFrame`付きで100msずつ送り、Worker（`VOICE_WORKER_SRC`）がOPFS `rec/{開始}_voiceN.wav`にサンプル位置で書く（ヘッダーは3秒ごとに更新）。`recFiles`（kind `"voice"`）・Web Lockは既存の録画と共通なので、落ちたら復元の案内に出る（`wavWithFixedHeader`で長さを直して保存）。OPFSが使えなければWorker内のメモリに溜める。
+- テスト（2026-12-12）：本番とは別フォルダの`撮影企画_テスト環境`（server.js＝偽のデータベース＋localhost、puppeteer-coreで3人・各自違う周波数の音）。WAV同士は同じ長さ、MP4の音声との位置ずれ0〜8ms、抜けて入り直しで同じファイルに無音を挟んで続く、録画中にタブを落としても復元で読めるWAVになることを確認。
+
 ## 一括録画（廃止）
 
 - 2026-09-23にUCの判断で一括録画（各自ローカル録画・同期合図）は削除した。ホスト判定は`isRoomHost()`（最初に入室した人）として早押しで引き続き使用。

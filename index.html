@@ -965,6 +965,7 @@
       <label title="合成映像＋全員の音声"><input type="checkbox" id="recTargetGrid" checked> レイアウト全体</label>
       <label title="自分のカメラの映像。音声は自分の声のみ"><input type="checkbox" id="recTargetSelf"> 自分のカメラ</label>
       <label title="録画開始時に画面を選びます。音声は自分の声のみ"><input type="checkbox" id="recTargetScreen"> 自分のPC画面</label>
+      <label title="参加者ひとりずつの声を、別々のWAVファイル（48kHz・16bit・モノラル）で保存します。全員のファイルが同じ長さ・同じ開始位置になります（編集ソフトで人ごとに音量を調整する用）"><input type="checkbox" id="recTargetVoices"> 人ごとの声(WAV)</label>
     </span>
     <button id="recBtn">● 録画開始</button>
 
@@ -1117,6 +1118,7 @@ let activeRecorders = []; // 同時に回している録画 { recorder, chunks, 
 let audioCtx = null;
 let audioDest = null;
 const audioSourceNodes = new Map(); // id -> MediaStreamAudioSourceNode
+let voiceRec = null; // 人ごとの声（WAV）の録音中の状態（録っていないときはnull）。prepareVoiceRecording参照
 let recordCanvas = null;
 let recordLoopId = null;
 let recordLoopWin = window;
@@ -2145,12 +2147,12 @@ renderTemplateOptions();
 let recStarting = false; // 開始の準備中（画面の選択・書き込み先の用意）に二重に押されないように
 recBtn.addEventListener("click", async () => {
   if (recStarting) return;
-  if (activeRecorders.length) { stopRecording(); return; }
+  if (activeRecorders.length || voiceRec) { stopRecording(); return; }
   recStarting = true;
   try { await startRecording(); } finally { recStarting = false; }
 });
 // 録画対象のチェックは次回も同じにする
-for (const [id, def] of [["recTargetGrid", true], ["recTargetSelf", false], ["recTargetScreen", false]]) {
+for (const [id, def] of [["recTargetGrid", true], ["recTargetSelf", false], ["recTargetScreen", false], ["recTargetVoices", false]]) {
   const cb = document.getElementById(id);
   try { const v = localStorage.getItem(id); cb.checked = v == null ? def : v === "1"; } catch (e) {}
   cb.addEventListener("change", () => { try { localStorage.setItem(id, cb.checked ? "1" : "0"); } catch (e) {} });
@@ -5002,6 +5004,7 @@ function connectAudioSource(id, stream) {
     const src = audioCtx.createMediaStreamSource(stream);
     src.connect(audioDest);
     audioSourceNodes.set(id, src);
+    voiceRecOnSource(id, src); // 人ごとの声（WAV）を録音中なら、この音もすぐ録り始める
   } catch (e) { console.warn("audio graph connect failed", e); }
 }
 function disconnectAudioSource(id) {
@@ -5357,7 +5360,7 @@ const REC_GRID_WIDTH = 1920, REC_GRID_HEIGHT = 1080;
 const REC_VIDEO_BPS = { grid: 8000000, self: 4000000, screen: 8000000 };
 const REC_AUDIO_BPS = 128000;
 const REC_KEYFRAME_MS = 2000;
-const REC_KIND_LABELS = { grid: "レイアウト全体", self: "自分のカメラ", screen: "自分のPC画面" };
+const REC_KIND_LABELS = { grid: "レイアウト全体", self: "自分のカメラ", screen: "自分のPC画面", voice: "人ごとの声" };
 
 // チェックした対象（レイアウト全体／自分のカメラ／自分のPC画面）を同時に録画し、停止時にそれぞれ別ファイルにする
 async function startRecording() {
@@ -5366,7 +5369,8 @@ async function startRecording() {
     document.getElementById("recTargetSelf").checked && "self",
     document.getElementById("recTargetScreen").checked && "screen"
   ].filter(Boolean);
-  if (!kinds.length) { alert("録画する対象を1つ以上チェックしてください"); return; }
+  const wantVoices = document.getElementById("recTargetVoices").checked; // 人ごとの声（WAV）。MP4の録画とは別に横で録る
+  if (!kinds.length && !wantVoices) { alert("録画する対象を1つ以上チェックしてください"); return; }
   // システム音声はレイアウト全体の録画にだけ使う（個人録画は自分の声だけ）
   const useSystemAudio = recSystemAudioCheckbox.checked && kinds.includes("grid");
   ensureAudioGraph();
@@ -5479,13 +5483,23 @@ async function startRecording() {
       kind: rec.kind, who: rec.who, ext: rec.ext, startedAt: Date.now()
     });
   }));
+  // 人ごとの声（WAV）の準備（AudioWorkletの読み込み・書き込み用Worker）。使えなくてもMP4の録画は止めない
+  let voicePrep = null;
+  if (wantVoices) {
+    try { voicePrep = await prepareVoiceRecording(sessionId); } catch (e) {
+      console.warn("人ごとの声の録音を準備できません", e);
+      alert("このブラウザでは「人ごとの声(WAV)」を録音できません" + (kinds.length ? "。ほかの録画はそのまま始めます" : ""));
+      if (!kinds.length) return;
+    }
+  }
   activeRecorders = recs;
   // 全部同時に開始する（編集で並べたときに頭が揃うように）。1秒ごとにデータを受け取ってディスクへ書く
   activeRecorders.forEach((r) => r.recorder.start(1000));
+  if (voicePrep) beginVoiceRecording(voicePrep);
   // 画面の選択を「共有を停止」で終えたら、録画全体も止める
   displayStream?.getVideoTracks()[0]?.addEventListener("ended", () => { if (activeRecorders.length) stopRecording(); });
   recBtn.textContent = "■ 録画停止";
-  recIndicator.textContent = `● 録画中（${kinds.map((k) => REC_KIND_LABELS[k]).join("・")}）`;
+  recIndicator.textContent = `● 録画中（${[...kinds, ...(voicePrep ? ["voice"] : [])].map((k) => REC_KIND_LABELS[k]).join("・")}）`;
   recIndicator.style.display = "inline-block";
 }
 
@@ -5683,7 +5697,7 @@ function showRecoveryBanner(items) {
     const row = document.createElement("div");
     row.className = "recRecRow";
     const label = document.createElement("span");
-    label.textContent = `${REC_KIND_LABELS[item.info.kind] || item.info.kind}　${fmtTime(item.info.startedAt)}〜${fmtTime(item.file.lastModified)}（${fmtSize(item.file.size)}）`;
+    label.textContent = `${REC_KIND_LABELS[item.info.kind] || item.info.kind}${item.info.kind === "voice" ? `（${item.info.who}）` : ""}　${fmtTime(item.info.startedAt)}〜${fmtTime(item.file.lastModified)}（${fmtSize(item.file.size)}）`;
     const saveBtn = document.createElement("button");
     saveBtn.className = "small";
     saveBtn.textContent = "保存";
@@ -5697,7 +5711,11 @@ function showRecoveryBanner(items) {
       if (item.info.ext === "mp4") {
         try { blob = (await remuxFragmentedMp4(item.file)) || item.file; } catch (e) { console.warn("MP4の変換に失敗したため、そのまま保存します", e); }
       }
-      blob = new Blob([blob], { type: item.info.ext === "mp4" ? "video/mp4" : "video/webm" });
+      if (item.info.ext === "wav") {
+        // 人ごとの声：ヘッダーの長さを、実際に書けていた分に直す
+        try { blob = await wavWithFixedHeader(item.file); } catch (e) { console.warn("WAVのヘッダーを直せないため、そのまま保存します", e); }
+      }
+      blob = new Blob([blob], { type: item.info.ext === "mp4" ? "video/mp4" : item.info.ext === "wav" ? "audio/wav" : "video/webm" });
       addRecordingDownload(blob, recordingFileNameFor(item.info.who || item.info.kind, new Date(item.file.lastModified), item.info.ext), `${REC_KIND_LABELS[item.info.kind] || ""}・復元`);
       markRecordingFileDone(item.name); // 次に開いたときに消す
       doneOne(row);
@@ -5713,11 +5731,293 @@ function showRecoveryBanner(items) {
   }
 }
 
+// ---------- 録画: 人ごとの声（WAV） ----------
+// 参加者ひとりずつの声を別々のWAV（48kHz・16bit・モノラル）で保存する（DaVinci Resolve等で人ごとに音量を調整する用）。
+// 今のMP4録画には手を入れず、その横で同時に録る（「録るもの」の「人ごとの声(WAV)」）。
+// - 相手の声：connectAudioSource に来る相手ごとの受信音声（全員の音声に混ぜる前）。画面共有の音も「名前(画面の音)」として別ファイル。
+//   ＝この端末に届いている音そのもの（声のルームで別ルームの人は曲だけ／無音）。聞こえる音量・ハンデの遅れはかからない
+// - 自分の声：ownVoiceTrack（ノイズ抑制・EQ後、イントロクイズの曲を混ぜる前。個人録画と同じ）
+// - 全ファイルを録画開始の瞬間から停止の瞬間までの同じ長さにそろえる（途中で入った人・抜けていた間は無音で埋める）。
+//   書く位置はAudioContextのサンプル番号で決めるので、ファイル同士はサンプル単位でそろう
+// - 人の区別は名前（入り直してpeerIdが変わっても同じファイルに続ける）
+// - AudioWorklet（voice-tap）が100msずつ16bitにしてWorkerへ送り、Workerが OPFS の rec/ に位置を指定して書く。
+//   MP4と同じく recFiles・Web Lock を使うので、落ちたら次に開いたときに復元できる（ヘッダーは3秒ごとに書き直す）
+const VOICE_TAP_SRC = `
+class VoiceTap extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.buf = new Int16Array(4800); this.n = 0; this.start = 0; this.alive = true;
+    this.port.onmessage = (e) => { if (e.data === "flush") { this.emit(); this.alive = false; this.port.postMessage({ done: true }); } };
+  }
+  emit() {
+    if (!this.n) return;
+    const out = this.buf.slice(0, this.n);
+    this.port.postMessage({ frame: this.start, buf: out.buffer }, [out.buffer]);
+    this.n = 0;
+  }
+  process(inputs) {
+    if (!this.alive) return false;
+    const ch = inputs[0];
+    if (!ch || !ch.length) { this.emit(); return true; } // 入力が無い間は書かない（あとで無音で埋まる）
+    const f = currentFrame, len = ch[0].length, nc = ch.length;
+    if (this.n && this.start + this.n !== f) this.emit();
+    if (!this.n) this.start = f;
+    for (let i = 0; i < len; i++) {
+      let s = 0;
+      for (let c = 0; c < nc; c++) s += ch[c][i];
+      s /= nc;
+      s = s < -1 ? -1 : s > 1 ? 1 : s;
+      this.buf[this.n++] = s < 0 ? s * 32768 : s * 32767;
+      if (this.n === this.buf.length) { this.emit(); this.start = f + i + 1; }
+    }
+    return true;
+  }
+}
+registerProcessor("voice-tap", VoiceTap);`;
+function wavHeaderBytes(sr, frames) {
+  const b = new ArrayBuffer(44), v = new DataView(b), data = frames * 2;
+  const tag = (o, s) => { for (let i = 0; i < 4; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  tag(0, "RIFF"); v.setUint32(4, 36 + data, true); tag(8, "WAVE");
+  tag(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  tag(36, "data"); v.setUint32(40, data, true);
+  return new Uint8Array(b);
+}
+const VOICE_WORKER_SRC = `
+${wavHeaderBytes.toString()}
+const files = new Map(); // fid -> { h, mem, sr, frames }
+let lastFlush = 0, q = Promise.resolve();
+function writeAll(h, buf, at) {
+  let off = 0;
+  while (off < buf.length) {
+    const n = h.write(buf.subarray(off), { at: at + off });
+    if (!n) throw new Error("書き込めません（空き容量不足の可能性）");
+    off += n;
+  }
+}
+async function handle(m) {
+  if (m.op === "open") {
+    const f = { h: null, mem: null, sr: m.sr, frames: 0 };
+    try {
+      const root = await navigator.storage.getDirectory();
+      const dir = await root.getDirectoryHandle(m.dir, { create: true });
+      const fh = await dir.getFileHandle(m.fid, { create: true });
+      f.h = await fh.createSyncAccessHandle();
+      f.h.truncate(0);
+      writeAll(f.h, wavHeaderBytes(f.sr, 0), 0);
+    } catch (e) { f.h = null; f.mem = []; } // ディスクが使えなければメモリに溜める
+    files.set(m.fid, f);
+    return f.h ? "disk" : "memory";
+  }
+  const f = files.get(m.fid);
+  if (!f) throw new Error("ファイルが開かれていません");
+  if (m.op === "write") {
+    let buf = new Uint8Array(m.buf), frame = m.frame;
+    if (frame < 0) { if (-frame * 2 >= buf.length) return null; buf = buf.subarray(-frame * 2); frame = 0; }
+    if (f.h) {
+      const at = 44 + frame * 2;
+      if (f.h.getSize() < at) f.h.truncate(at); // 抜けていた間は無音（0）で埋める
+      writeAll(f.h, buf, at);
+    } else f.mem.push({ frame, buf });
+    f.frames = Math.max(f.frames, frame + buf.length / 2);
+    if (Date.now() - lastFlush > 3000) {
+      lastFlush = Date.now();
+      for (const g of files.values()) if (g.h) { writeAll(g.h, wavHeaderBytes(g.sr, g.frames), 0); g.h.flush(); }
+    }
+    return null;
+  }
+  if (m.op === "finish") {
+    files.delete(m.fid);
+    const total = m.frames;
+    if (f.h) {
+      f.h.truncate(44 + total * 2); // 全員同じ長さ（足りない分は無音、はみ出た分は切る）
+      writeAll(f.h, wavHeaderBytes(f.sr, total), 0);
+      f.h.flush(); f.h.close();
+      return null;
+    }
+    const out = new Uint8Array(44 + total * 2);
+    out.set(wavHeaderBytes(f.sr, total), 0);
+    for (const c of f.mem) {
+      const at = 44 + c.frame * 2;
+      if (at < out.length) out.set(c.buf.subarray(0, Math.min(c.buf.length, out.length - at)), at);
+    }
+    return new Blob([out], { type: "audio/wav" });
+  }
+}
+onmessage = (e) => {
+  q = q.then(() => handle(e.data)).then(
+    (result) => postMessage({ id: e.data.id, ok: true, result }),
+    (err) => postMessage({ id: e.data.id, ok: false, error: String((err && err.message) || err) }));
+};`;
+let voiceTapLoadedCtx = null;
+
+// 録画開始の前に呼ぶ（読み込みなど時間のかかる準備）。実際に録り始めるのは beginVoiceRecording
+async function prepareVoiceRecording(sessionId) {
+  ensureAudioGraph();
+  if (!window.AudioWorkletNode || !audioCtx.audioWorklet || !window.Worker) throw new Error("AudioWorklet/Workerが使えません");
+  if (voiceTapLoadedCtx !== audioCtx) {
+    const url = URL.createObjectURL(new Blob([VOICE_TAP_SRC], { type: "text/javascript" }));
+    await audioCtx.audioWorklet.addModule(url);
+    voiceTapLoadedCtx = audioCtx;
+  }
+  const worker = new Worker(URL.createObjectURL(new Blob([VOICE_WORKER_SRC], { type: "text/javascript" })));
+  let seq = 0;
+  const pending = new Map();
+  worker.onmessage = (e) => {
+    const p = pending.get(e.data.id);
+    if (!p) return;
+    pending.delete(e.data.id);
+    e.data.ok ? p.resolve(e.data.result) : p.reject(new Error(e.data.error));
+  };
+  const call = (msg, transfer) => new Promise((resolve, reject) => {
+    const id = ++seq;
+    pending.set(id, { resolve, reject });
+    worker.postMessage({ ...msg, id }, transfer || []);
+  });
+  // 録音用のノードは音を出さないが、処理を回し続けるために音量0で出力先へつないでおく
+  const sink = audioCtx.createGain();
+  sink.gain.value = 0;
+  sink.connect(audioCtx.destination);
+  return { sessionId, worker, call, sink, sr: audioCtx.sampleRate, startFrame: 0, tracks: new Map(), taps: new Map(), detaching: [], pollId: null };
+}
+function beginVoiceRecording(vr) {
+  vr.startFrame = Math.round(audioCtx.currentTime * vr.sr);
+  voiceRec = vr;
+  for (const [id, src] of audioSourceNodes) voiceRecOnSource(id, src);
+  voiceRecSyncSelf(vr);
+  // 自分の声のトラックの作り直し（マイク切り替え・ノイズ抑制の作り直し）や、抜けた人の後片付けを拾う
+  vr.pollId = setInterval(() => voiceRecPoll(vr), 1000);
+}
+function voiceSafeName(name) { return (name || "名前なし").replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").trim() || "名前なし"; }
+// 音の出どころ（"self"／peerId／画面共有のキー）→ ファイルの区別（名前）とファイル名に入れる名前
+function voiceTrackInfoFor(id) {
+  if (id === "self") return { key: "self", who: `${voiceSafeName(myName)}(声)` };
+  const m = /^(.*)-screen(\d*)$/.exec(id);
+  const peerId = m ? m[1] : id;
+  const name = members[peerId]?.name || "名前なし";
+  if (m) {
+    const n = m[2] ? Number(m[2]) : 1;
+    return { key: `s:${name}#${n}`, who: `${voiceSafeName(name)}(画面の音${n > 1 ? n : ""})` };
+  }
+  return { key: `v:${name}`, who: `${voiceSafeName(name)}(声)` };
+}
+function voiceTrackFor(vr, info) {
+  let t = vr.tracks.get(info.key);
+  if (t) return t;
+  const fid = `${vr.sessionId}_voice${vr.tracks.size + 1}.wav`;
+  t = { fid, who: info.who, mode: null, failed: false, releaseLock: null };
+  t.chain = (async () => {
+    if (navigator.locks) {
+      await new Promise((resolve) => {
+        navigator.locks.request(`rec:${fid}`, () => new Promise((release) => { t.releaseLock = release; resolve(); }));
+      });
+    }
+    t.mode = await vr.call({ op: "open", dir: REC_DIR, fid, sr: vr.sr });
+    if (t.mode === "disk") {
+      const map = readRecFiles();
+      map[fid] = { kind: "voice", who: info.who, ext: "wav", startedAt: Date.now(), done: false };
+      writeRecFiles(map);
+    }
+  })().catch((e) => { console.warn("人ごとの声のファイルを開けません", info.who, e); t.failed = true; });
+  vr.tracks.set(info.key, t);
+  return t;
+}
+function voiceRecAttach(vr, tapId, src, info, ownTrack) {
+  const old = vr.taps.get(tapId);
+  if (old && old.src === src) return;
+  if (old) voiceRecDetach(vr, tapId);
+  const track = voiceTrackFor(vr, info);
+  let node;
+  try {
+    node = new AudioWorkletNode(audioCtx, "voice-tap", { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
+    node.connect(vr.sink);
+    src.connect(node);
+  } catch (e) { console.warn("人ごとの声の録音をつなげません", info.who, e); return; }
+  const tap = { src, node, ownTrack: ownTrack || null };
+  tap.flushed = new Promise((resolve) => { tap.resolveFlush = resolve; });
+  node.port.onmessage = (e) => {
+    if (e.data.done) { tap.resolveFlush(); return; }
+    const { frame, buf } = e.data;
+    track.chain = track.chain.then(() => {
+      if (track.failed) return;
+      return vr.call({ op: "write", fid: track.fid, frame: frame - vr.startFrame, buf }, [buf]);
+    }).catch((err) => {
+      console.warn("人ごとの声の書き込みに失敗", track.who, err);
+      if (!track.failed) recIndicator.textContent += `（⚠ ${track.who}の声を書き込めません）`;
+      track.failed = true;
+    });
+  };
+  vr.taps.set(tapId, tap);
+}
+function voiceRecDetach(vr, tapId) {
+  const tap = vr.taps.get(tapId);
+  if (!tap) return Promise.resolve();
+  vr.taps.delete(tapId);
+  try { tap.node.port.postMessage("flush"); } catch (e) {}
+  // 残りを受け取ってから外す（AudioContextが止まっていても待ち続けないよう1秒で打ち切る）
+  const done = Promise.race([tap.flushed, new Promise((r) => setTimeout(r, 1000))]).then(() => {
+    try { tap.src.disconnect(tap.node); } catch (e) {}
+    try { tap.node.disconnect(); } catch (e) {}
+  });
+  vr.detaching.push(done);
+  return done;
+}
+function voiceRecOnSource(id, src) {
+  if (voiceRec) voiceRecAttach(voiceRec, id, src, voiceTrackInfoFor(id));
+}
+function voiceRecSyncSelf(vr) {
+  const track = ownVoiceTrack || localStream?.getAudioTracks()[0] || null;
+  const cur = vr.taps.get("self");
+  if (cur && cur.ownTrack === track) return;
+  if (cur) voiceRecDetach(vr, "self");
+  if (!track) return;
+  voiceRecAttach(vr, "self", audioCtx.createMediaStreamSource(new MediaStream([track])), voiceTrackInfoFor("self"), track);
+}
+function voiceRecPoll(vr) {
+  if (voiceRec !== vr) return;
+  for (const [id, tap] of [...vr.taps]) {
+    if (id !== "self" && audioSourceNodes.get(id) !== tap.src) voiceRecDetach(vr, id);
+  }
+  for (const [id, src] of audioSourceNodes) if (!vr.taps.has(id)) voiceRecOnSource(id, src);
+  voiceRecSyncSelf(vr);
+}
+async function stopVoiceRecording(endedAt) {
+  const vr = voiceRec;
+  if (!vr) return;
+  voiceRec = null;
+  clearInterval(vr.pollId);
+  const totalFrames = Math.max(0, Math.round(audioCtx.currentTime * vr.sr) - vr.startFrame);
+  for (const id of [...vr.taps.keys()]) voiceRecDetach(vr, id);
+  await Promise.all(vr.detaching);
+  for (const t of vr.tracks.values()) {
+    await t.chain;
+    try {
+      if (t.mode) {
+        let blob = await vr.call({ op: "finish", fid: t.fid, frames: totalFrames });
+        if (!blob) blob = new Blob([await (await (await recDirHandle()).getFileHandle(t.fid)).getFile()], { type: "audio/wav" });
+        addRecordingDownload(blob, recordingFileNameFor(t.who, endedAt, "wav"), REC_KIND_LABELS.voice);
+        if (t.mode === "disk") markRecordingFileDone(t.fid); // ファイルは次に開いたときに消す（今のダウンロードがまだ読むため）
+      }
+    } catch (e) { console.warn("人ごとの声を保存できません", t.who, e); }
+    t.releaseLock?.();
+  }
+  vr.worker.terminate();
+  try { vr.sink.disconnect(); } catch (e) {}
+}
+// 途中で終わった録音（復元）：ヘッダーの長さを実際のファイルの大きさに合わせる
+async function wavWithFixedHeader(file) {
+  const head = new DataView(await file.slice(0, 44).arrayBuffer());
+  const sr = head.getUint32(24, true) || 48000;
+  const frames = Math.floor(Math.max(0, file.size - 44) / 2);
+  return new Blob([wavHeaderBytes(sr, frames), file.slice(44, 44 + frames * 2)], { type: "audio/wav" });
+}
+
 function stopRecording() {
   recordingEndedAt = new Date(); // 同時録画のファイルは全部同じ終了時刻にする
   for (const r of activeRecorders) {
     if (r.recorder.state !== "inactive") r.recorder.stop(); // 後片付けは全部のonstopが終わったところで行う
   }
+  if (voiceRec) stopVoiceRecording(recordingEndedAt).catch((e) => console.warn("人ごとの声の停止に失敗", e));
   recBtn.textContent = "● 録画開始";
   recIndicator.style.display = "none";
 }
@@ -8178,7 +8478,7 @@ updateControlBar();
 checkLeftoverRecordings();
 // 録画中にタブを閉じる・再読み込みしようとしたら確認する（閉じても録画は次回開いたときに復元できる）
 window.addEventListener("beforeunload", (e) => {
-  if (activeRecorders.some((r) => r.recorder.state === "recording")) { e.preventDefault(); e.returnValue = ""; }
+  if (activeRecorders.some((r) => r.recorder.state === "recording") || voiceRec) { e.preventDefault(); e.returnValue = ""; }
 });
 </script>
 </body>
