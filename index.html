@@ -5524,12 +5524,80 @@ function recordingFileNameFor(who, date, ext) {
   return `${ymd}_${who}_${hm}.${ext}`;
 }
 
-function addRecordingDownload(blob, fileName, label) {
+// 保存先フォルダ：最初の保存で1回選ぶと、後のファイルも同じフォルダへ入れる（UC要望 2026-12-15）。
+// フォルダのハンドルはIndexedDBに覚えて、次に開いたときも使う（許可が切れていたら録画停止のクリックで取り直す）。
+let recSaveDir = null;
+function recDirDb() {
+  return new Promise((res, rej) => {
+    const q = indexedDB.open("recSaveDirDB", 1);
+    q.onupgradeneeded = () => q.result.createObjectStore("kv");
+    q.onsuccess = () => res(q.result);
+    q.onerror = () => rej(q.error);
+  });
+}
+async function recDirStore(handle) {
+  try {
+    const db = await recDirDb();
+    await new Promise((res, rej) => {
+      const tx = db.transaction("kv", "readwrite");
+      tx.objectStore("kv").put(handle, "dir");
+      tx.oncomplete = res; tx.onerror = () => rej(tx.error);
+    });
+  } catch (e) { console.warn("保存フォルダを覚えられません", e); }
+}
+async function recDirLoad() {
+  try {
+    const db = await recDirDb();
+    return await new Promise((res, rej) => {
+      const r = db.transaction("kv").objectStore("kv").get("dir");
+      r.onsuccess = () => res(r.result || null); r.onerror = () => rej(r.error);
+    });
+  } catch { return null; }
+}
+// 録画停止ボタンのクリック中（ユーザー操作が有効なうち）に呼ぶ。決まっていなければ選んでもらう
+let recSaveDirPending = null;
+function ensureRecSaveDir() { return (recSaveDirPending = ensureRecSaveDir0()); }
+async function ensureRecSaveDir0() {
+  if (!window.showDirectoryPicker) return;
+  try {
+    if (!recSaveDir) recSaveDir = await recDirLoad();
+    if (recSaveDir) {
+      let p = await recSaveDir.queryPermission({ mode: "readwrite" });
+      if (p !== "granted") p = await recSaveDir.requestPermission({ mode: "readwrite" });
+      if (p === "granted") return;
+      recSaveDir = null;
+    }
+    recSaveDir = await showDirectoryPicker({ id: "recSave", mode: "readwrite", startIn: "videos" });
+    await recDirStore(recSaveDir);
+  } catch (e) { recSaveDir = null; } // キャンセル等は従来のダウンロードにする
+}
+async function writeToRecSaveDir(blob, fileName) {
+  if (!recSaveDir) return null;
+  try {
+    if ((await recSaveDir.queryPermission({ mode: "readwrite" })) !== "granted") return null;
+    let name = fileName;
+    const dot = fileName.lastIndexOf(".");
+    for (let i = 2; i < 100; i++) {
+      try { await recSaveDir.getFileHandle(name); } catch { break; } // 無ければ使える
+      name = `${fileName.slice(0, dot)}(${i})${fileName.slice(dot)}`;
+    }
+    const fh = await recSaveDir.getFileHandle(name, { create: true });
+    const w = await fh.createWritable();
+    await w.write(blob);
+    await w.close();
+    return name;
+  } catch (e) { console.warn("保存フォルダへ書けません", e); return null; }
+}
+
+async function addRecordingDownload(blob, fileName, label) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = fileName;
   a.textContent = `📥 ${a.download}（${label}）`;
   recDownloads.prepend(a);
+  await recSaveDirPending; // 保存先フォルダを選んでいる最中ならそれを待つ
+  const saved = await writeToRecSaveDir(blob, fileName);
+  if (saved) { a.textContent = `📥 ${saved}（${label}・${recSaveDir.name}に保存済み。押すと取り直し）`; return; }
   a.click(); // 自動でダウンロードする（リンクは取り直し用に残す）
 }
 
@@ -6013,6 +6081,7 @@ async function wavWithFixedHeader(file) {
 }
 
 function stopRecording() {
+  ensureRecSaveDir(); // 保存先フォルダ（最初だけ選ぶ。クリック中でないと選べないので最初に呼ぶ）
   recordingEndedAt = new Date(); // 同時録画のファイルは全部同じ終了時刻にする
   for (const r of activeRecorders) {
     if (r.recorder.state !== "inactive") r.recorder.stop(); // 後片付けは全部のonstopが終わったところで行う
