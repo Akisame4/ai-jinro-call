@@ -177,8 +177,8 @@
   .tile video.videoHidden { visibility: hidden; }
   /* 画面共有への書き込み（全員で書ける透明な板）。位置・大きさは映像に合わせてJSで設定（wbSyncCanvas） */
   .tile .wbCanvas { position: absolute; left: 0; top: 0; z-index: 3; pointer-events: none; }
-  #videoGrid.wbPen .tile.screenTile .wbCanvas { pointer-events: auto; cursor: crosshair; touch-action: none; }
-  #videoGrid.wbPen.wbEraser .tile.screenTile .wbCanvas { cursor: cell; }
+  #videoGrid.wbPen .tile.screenTile .wbCanvas, #videoGrid.wbPen .tile.boardTile .wbCanvas { pointer-events: auto; cursor: crosshair; touch-action: none; }
+  #videoGrid.wbPen.wbEraser .tile.screenTile .wbCanvas, #videoGrid.wbPen.wbEraser .tile.boardTile .wbCanvas { cursor: cell; }
   #wbToolbar { display: none; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; font-size: 12px; }
   #wbToolbar.on { display: flex; }
   #wbToolbar .wbLbl { color: #ffe2a3; font-weight: bold; }
@@ -340,9 +340,10 @@
     50% { box-shadow: 0 0 0 6px #ff2d55, 0 0 20px 8px rgba(255,45,85,0.6); }
   }
   #videoGrid:not(.hideBuzzFx) .tile.buzzAnswer { animation: buzzAnswerBlink 0.8s ease-in-out infinite; z-index: 50 !important; }
-  #videoGrid.buzzFocus:not(.hideBuzzFx) .tile:not(.buzzAnswer):not(.screenTile):not(.timerTile) { filter: brightness(0.38); }
+  #videoGrid.buzzFocus:not(.hideBuzzFx) .tile:not(.buzzAnswer):not(.screenTile):not(.timerTile):not(.boardTile) { filter: brightness(0.38); }
   /* タイマーのタイル（キャンバスの映像。名前・通信状況・枠は出さない） */
   .tile.timerTile .nameLabel, .tile.timerTile .statsLine, .tile.timerTile .frameOverlay { display: none !important; }
+  .tile.boardTile .nameLabel, .tile.boardTile .statsLine, .tile.boardTile .frameOverlay { display: none !important; }
   #timerReadout { font-size: 44px; font-weight: bold; text-align: center; font-variant-numeric: tabular-nums; padding: 6px 0; border-radius: 10px; background: #0b0c10; border: 1px solid var(--line); }
   #timerReadout.low { color: #ff5252; }
   #timerReadout small { display: block; font-size: 12px; font-weight: normal; color: var(--muted); }
@@ -958,6 +959,7 @@
       <button id="shareBtn">🖥 画面共有</button><button id="shareOptBtn" class="popToggle" data-pop="sharePopover" title="画面共有の設定（画質・画面の音）" aria-label="画面共有の設定">▴</button>
     </span>
     <button id="wbBtn" title="画面共有の映像の上に書き込みます（全員が書けて、全員に見え、レイアウト全体の録画にも入ります）">✏ 書き込み</button>
+    <button id="boardBtn" title="白いホワイトボードを配置エリアに出します（誰でも出す・閉じるができ、全員が書けて、録画にも入ります。閉じると書いた線は消えます）">🗒 ホワイトボード</button>
     <button id="muteBtn" title="この端末で、相手の声・画面の音をすべて消します">🔊 全体ミュート</button>
     <span class="spacer"></span>
     <span id="barRecTargets" title="チェックしたものを同時に録画し、それぞれ別のファイルとして保存します">
@@ -1126,6 +1128,8 @@ let recordLoopWin = window;
 let gridPopupWin = null;
 let gridPopped = false;
 const TIMER_KEY = "timer";
+const BOARD_KEY = "board"; // ホワイトボードタイル（誰でも出せる。線の板のキーも同じ）
+let boardState = { on: false };
 let timerState = { on: false, setMs: 180000, durationMs: 180000, running: false, endsAt: null, remainMs: 180000 };
 
 // マイクのノイズ抑制（RNNoise）。声とタイピング音を波形の特徴から区別して、
@@ -2164,6 +2168,7 @@ controlsTable.addEventListener("click", (e) => {
   const btn = e.target.closest(".ctrlBtn");
   if (!btn) return;
   const { action, id, key, num } = btn.dataset;
+  if (action === "boardClose") { setBoard(false); return; }
   if (action === "stopShare") { stopScreenShare(parseInt(num, 10)); return; }
   if (action === "zoomIn" || action === "zoomOut") {
     if (camZoomLocked) return;
@@ -2311,6 +2316,7 @@ async function joinRoom(name) {
   listenDice();
   listenTimer();
   listenWhiteboard();
+  listenBoard();
   pruneWhiteboard();
   listenMemberFrames();
   publishMyFrame();
@@ -3123,6 +3129,7 @@ function savePositions() {
 function defaultPos(index) {
   if (isPortraitStage()) {
     if (index >= MAX_PEERS && slotByName[TIMER_KEY] === index) return timerDefaultPos();
+    if (index >= MAX_PEERS && slotByName[BOARD_KEY] === index) return boardDefaultPos();
     // 縦向き：カメラは2列で中央に（1〜6人目は3段、7〜10人目は上下に1段ずつ）、画面共有・スコアボードは上の方に大きめに重ねる
     if (index >= MAX_PEERS) {
       const k = (index - MAX_PEERS) % 4;
@@ -3134,6 +3141,7 @@ function defaultPos(index) {
     return { left: col * 50, top, width: 50 };
   }
   if (index >= MAX_PEERS && slotByName[TIMER_KEY] === index) return timerDefaultPos();
+  if (index >= MAX_PEERS && slotByName[BOARD_KEY] === index) return boardDefaultPos();
   // カメラ枠（MAX_PEERS個・2段）より後ろの画面共有・スコアボードは、3段目だと配置エリアの外に出てしまうので
   // エリア中央付近に少しずつずらして重ねて置く（z-indexはスロット順で手前になる）
   if (index >= MAX_PEERS) {
@@ -3565,6 +3573,7 @@ function computeSlots() {
     slot: { id, key: screenKey(id, n), kind: "screen", screenNum: n, name: members[id]?.name, sharing: true }
   })));
   if (timerState.on) extras.push({ stable: TIMER_KEY, slot: { id: TIMER_KEY, key: TIMER_KEY, kind: "timer", name: "タイマー" } });
+  if (boardState.on) extras.push({ stable: BOARD_KEY, slot: { id: BOARD_KEY, key: BOARD_KEY, kind: "board", name: "ホワイトボード" } });
   changed = assignStickySlots(extras, MAX_PEERS, null, slots) || changed;
   if (changed) saveSlotByName();
   for (let i = 0; i < slots.length; i++) if (slots[i] === undefined) slots[i] = null;
@@ -4659,6 +4668,13 @@ function renderControls(slots) {
       </div>`;
       continue;
     }
+    if (s.kind === "board") {
+      html += `<div class="${rowCls(s)}" data-key="${s.key}">
+        <div class="pMain"><span class="pName">🗒 ホワイトボード</span><button class="small ctrlBtn" data-action="boardClose" title="ホワイトボードを閉じる（書いた線は消えます）">✕ 閉じる</button>${moreBtn(s)}</div>
+        <div class="pMore">${orderBtns(s)}</div>
+      </div>`;
+      continue;
+    }
     if (s.kind === "screen") {
       const sa = screenAudioCells(s);
       const stop = s.id === myId ? `<button class="small ctrlBtn" data-action="stopShare" data-num="${s.screenNum}" title="この画面の共有を終了">■ 終了</button>` : "";
@@ -5057,11 +5073,11 @@ function drawRecordFrame() {
       ctx.rect((tr.left - gridRect.left) * scaleX, (tr.top - gridRect.top) * scaleY, tr.width * scaleX, tr.height * scaleY);
       ctx.clip();
       ctx.drawImage(video, vx, vy, vw, vh);
-      if (tile.classList.contains("screenTile")) drawWhiteboardOnCanvas(ctx, tile, { x: vx, y: vy, w: vw, h: vh });
+      if (tile.classList.contains("screenTile") || tile.classList.contains("boardTile")) drawWhiteboardOnCanvas(ctx, tile, { x: vx, y: vy, w: vw, h: vh });
       ctx.restore();
     } else {
       ctx.drawImage(video, vx, vy, vw, vh);
-      if (tile.classList.contains("screenTile")) drawWhiteboardOnCanvas(ctx, tile, { x: vx, y: vy, w: vw, h: vh });
+      if (tile.classList.contains("screenTile") || tile.classList.contains("boardTile")) drawWhiteboardOnCanvas(ctx, tile, { x: vx, y: vy, w: vw, h: vh });
     }
 
     const overlay = drawFrames && !tile.classList.contains("frameOff") && tile.querySelector(".frameOverlay.hasImage");
@@ -6754,7 +6770,7 @@ function drawBuzzerOverlayOnCanvas(ctx, gridRect, scaleX, scaleY) {
 // 早押しで回答者がいる間、このタイルを暗くするか（回答者以外のカメラ。画面共有は暗くしない）
 function buzzDimsTile(tile) {
   return showBuzzFx && videoGrid.classList.contains("buzzFocus") && !videoGrid.classList.contains("hideBuzzFx")
-    && !tile.classList.contains("buzzAnswer") && !tile.classList.contains("screenTile") && !tile.classList.contains("timerTile");
+    && !tile.classList.contains("buzzAnswer") && !tile.classList.contains("screenTile") && !tile.classList.contains("timerTile") && !tile.classList.contains("boardTile");
 }
 
 function updateBuzzTimer() {
@@ -8283,6 +8299,7 @@ async function pruneWhiteboard() {
     const present = mSnap.val() || {};
     const updates = {};
     for (const board of Object.keys(wSnap.val() || {})) {
+      if (board === BOARD_KEY) continue; // ホワイトボードの線は人が抜けても消さない
       const sk = parseScreenKey(board);
       if (!sk || !present[sk.peerId]) updates[board] = null;
     }
@@ -8368,7 +8385,7 @@ function wbRedrawDirty() {
 // タイルの移動・リサイズ・トリミング・別ウィンドウなどで映像の大きさが変わったら板を合わせる
 setInterval(() => {
   if (!inCall) return;
-  videoGrid.querySelectorAll(".tile.screenTile").forEach(wbSyncCanvas);
+  videoGrid.querySelectorAll(".tile.screenTile, .tile.boardTile").forEach(wbSyncCanvas);
   wbRedrawDirty();
 }, 200);
 
@@ -8534,6 +8551,63 @@ function setupWhiteboardUi() {
   updateWbToolbar();
 }
 setupWhiteboardUi();
+
+// ---------- ホワイトボード（UC要望 2026-12-16「画面共有への書き込みに加えて、ホワイトボードを出せるように」） ----------
+// 誰でも下のバーの「🗒 ホワイトボード」で出す・閉じるができる（rooms/{ROOM_ID}/boardOn: true|null）。
+// 白いcanvasのcaptureStream()を映像タイル`tile-board`として出し（タイマーと同じ仕組み。移動・サイズ・重なり順・トリミング・
+// レイアウト同期・合成録画に乗る）、画面共有と同じ書き込みの板（wbAttachToTile）を重ねる。線は`whiteboard/board/{pushId}`。
+// 閉じた人が線を消す（次に出すときは白紙）。
+const boardCanvas = document.createElement("canvas");
+boardCanvas.width = 1280;
+boardCanvas.height = 720;
+let boardStream = null;
+function boardDefaultPos() {
+  return isPortraitStage() ? { left: 5, top: 20, width: 90 } : { left: 20, top: 12, width: 60 };
+}
+function drawBoardCanvas() {
+  const ctx = boardCanvas.getContext("2d");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, boardCanvas.width, boardCanvas.height);
+  ctx.strokeStyle = "#9aa4ad";
+  ctx.lineWidth = 8;
+  ctx.strokeRect(4, 4, boardCanvas.width - 8, boardCanvas.height - 8);
+}
+function listenBoard() {
+  drawBoardCanvas();
+  setInterval(() => { if (boardState.on) drawBoardCanvas(); }, 500); // captureStreamは描き直さないとコマが出ないことがある
+  onValue(ref(db, `rooms/${ROOM_ID}/boardOn`), (snap) => {
+    const was = boardState.on;
+    boardState = { on: snap.val() === true };
+    if (boardState.on) {
+      if (!boardStream) boardStream = boardCanvas.captureStream();
+      if (!gridEl(`tile-${BOARD_KEY}`)) {
+        createVideoTile(BOARD_KEY, "ホワイトボード", false);
+        const tile = gridEl(`tile-${BOARD_KEY}`);
+        tile.classList.add("boardTile", "frameOff");
+        wbAttachToTile(tile);
+        const video = gridEl(`video-${BOARD_KEY}`);
+        video.muted = true;
+        video.srcObject = boardStream;
+        video.play().catch(() => {});
+        wbDirty.add(BOARD_KEY);
+      }
+    } else {
+      removeVideoTile(BOARD_KEY);
+      delete wbBoards[BOARD_KEY];
+    }
+    document.getElementById("boardBtn").classList.toggle("active", boardState.on);
+    if (was !== boardState.on) {
+      renderGrid();
+      renderControls(computeSlots());
+      if (isLayoutLeader()) publishLeaderLayout();
+    }
+  });
+}
+function setBoard(on) {
+  if (!on) remove(wbRef(BOARD_KEY)).catch(() => {});
+  set(ref(db, `rooms/${ROOM_ID}/boardOn`), on ? true : null).catch((e) => console.warn("board write failed", e));
+}
+document.getElementById("boardBtn").addEventListener("click", () => setBoard(!boardState.on));
 
 function escapeHtml(str) {
   return String(str).replace(/[&<>"']/g, (c) => ({

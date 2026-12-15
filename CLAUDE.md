@@ -92,6 +92,11 @@ UCがdailiesで「画面共有の映像の上に全員で直接書き込む（�
 - 録画：レイアウト全体の合成録画で、画面共有タイルの映像を描いた直後に同じ範囲へ線を描く（`drawWhiteboardOnCanvas`、トリミング中はclipの中）。
 - テスト（2026-11-17）：mockdbのテスト用コピーをpuppeteerで2タブ。4:3の偽の画面共有に、相手側と共有者側の両方から書いて、反対側の板の同じ位置のピクセルの色・録画フレーム・1つ戻す・消しゴム・全部消す（2回押し）・Esc・共有停止でデータが消えることを確認。
 
+## ホワイトボード（UC要望 2026-12-16「画面共有への書き込みに加えて、ホワイトボードを出せるように」）
+- 下のバーの「🗒 ホワイトボード」で**誰でも**出す・閉じる（`rooms/{ROOM_ID}/boardOn: true|null`、`setBoard`/`listenBoard`）。白いcanvas（1280×720）の`captureStream()`を映像タイル`tile-board`（`.boardTile`、スロットの安定キー`BOARD_KEY="board"`、MAX_PEERS以降、既定位置`boardDefaultPos`）として出す。タイマーと同じ仕組みなので移動・サイズ・重なり順・トリミング・合成録画に乗る。
+- 書き込みは画面共有と同じ板（`wbAttachToTile`、「✏ 書き込み」のペン・色・消しゴム・戻す・全部消すがそのまま使える）。線は`whiteboard/board/{pushId}`、録画は`drawWhiteboardOnCanvas`。入室時の掃除（`pruneWhiteboard`）はboardを消さない。閉じた人が線を消す（次は白紙）。参加者タブの行にも「✕ 閉じる」。
+- テスト（2026-12-16）：テスト環境で2タブ。出す→両方にタイル、Bが書く→A側にも同じ線、閉じる→両方で消えるのを確認。
+
 ## レイアウト同期（申請・許可制）
 
 - リーダーは`runTransaction`で`layoutSync/leaderId`を排他的に確保する（先着優先。既に誰かがいる間はボタンを無効化）。切断時は`onDisconnect().remove()`で自動的にリーダー権を手放す。
