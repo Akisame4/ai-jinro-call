@@ -433,6 +433,8 @@
   }
   #topBar h1 { font-size: 15px; margin: 0 4px 0 0; }
   .chip { font-size: 12px; color: var(--muted); padding: 3px 10px; border: 1px solid var(--line2); border-radius: 999px; white-space: nowrap; }
+  #recSavingChip.recSaving { color: #3a2a00; background: #ffc83d; border-color: #ffc83d; font-weight: bold; }
+  #recSavingChip.recSaved { color: #fff; background: #1e7a3c; border-color: #1e7a3c; font-weight: bold; }
   #recIndicator.recChip { display: none; color: #fff; background: #8f1d22; border-color: #8f1d22; font-weight: bold; }
   #layoutSyncPanel { flex: none; }
   /* レイアウト同期は毎回使うので目立たせる（UC要望 2026-11-29、dailiesで緑を選択） */
@@ -635,6 +637,7 @@
     <span class="chip" id="roomChip">ルーム test1</span>
     <span class="chip" id="voiceRoomChip" style="display:none;" title="声が聞こえるのは同じルームの人だけです（参加者タブで切り替え）"></span>
     <span class="chip recChip" id="recIndicator">● 録画中</span>
+    <span class="chip" id="recSavingChip" style="display:none;"></span>
     <span class="spacer"></span>
     <button class="ghost" id="fullscreenGridBtn" title="配置エリアをフルスクリーンにします">⛶ 全画面</button>
     <button class="ghost" id="popoutGridBtn" title="配置エリアを別ウィンドウに出します（配信ソフトのウィンドウキャプチャ用）">🗗 別ウィンドウ</button>
@@ -5404,8 +5407,7 @@ async function startRecording() {
   ].filter(Boolean);
   const wantVoices = document.getElementById("recTargetVoices").checked; // 人ごとの声（WAV）。MP4の録画とは別に横で録る
   if (!kinds.length && !wantVoices) { alert("録画する対象を1つ以上チェックしてください"); return; }
-  // 保存先フォルダは録画開始のクリック中に選ぶ（UC要望 2026-12-20）。録画1回ごとに 日付/時刻_録画 のフォルダを作る
-  startRecSession(new Date());
+  recSessionStartedAt = new Date(); // 保存先は停止のクリックで選ぶ（UC要望 2026-12-22）。サブフォルダ名の時刻に使う
   // システム音声はレイアウト全体の録画にだけ使う（個人録画は自分の声だけ）
   const useSystemAudio = recSystemAudioCheckbox.checked && kinds.includes("grid");
   ensureAudioGraph();
@@ -5505,10 +5507,11 @@ async function startRecording() {
         // DaVinci Resolve等で読み込めるよう通常のMP4に並べ替える（失敗したら元のまま保存）
         try { blob = (await remuxFragmentedMp4(blob)) || blob; } catch (e) { console.warn("MP4の変換に失敗したため、そのまま保存します", e); }
       }
-      addRecordingDownload(blob, recordingFileNameFor(rec.who, recordingEndedAt || new Date(), rec.ext), REC_KIND_LABELS[kind]);
+      try { await addRecordingDownload(blob, recordingFileNameFor(rec.who, recordingEndedAt || new Date(), rec.ext), REC_KIND_LABELS[kind]); } catch (e) { console.warn("録画の保存に失敗", e); }
       if (rec.disk) markRecordingFileDone(rec.disk.name); // ファイルは次に開いたときに消す（今のダウンロードがまだ読むため）
       rec.done = true;
       if (activeRecorders.every((r) => r.done)) finishRecordingSession();
+      recSaveTaskDone();
     };
     return rec;
   });
@@ -5589,25 +5592,22 @@ async function recDirLoad() {
     });
   } catch { return null; }
 }
-// 録画開始ボタンのクリック中（ユーザー操作が有効なうち）に呼ぶ。決まっていなければ選んでもらう
+// 録画停止ボタンのクリック中（ユーザー操作が有効なうち）に呼ぶ。毎回フォルダを選んでもらう（前回のフォルダを最初に開く）
 let recSaveDirPending = null;
 function ensureRecSaveDir() { return (recSaveDirPending = ensureRecSaveDir0()); }
 async function ensureRecSaveDir0() {
   if (!window.showDirectoryPicker) return;
+  let prev = recSaveDir;
   try {
-    if (!recSaveDir) recSaveDir = await recDirLoad();
-    if (recSaveDir) {
-      let p = await recSaveDir.queryPermission({ mode: "readwrite" });
-      if (p !== "granted") p = await recSaveDir.requestPermission({ mode: "readwrite" });
-      if (p === "granted") return;
-      recSaveDir = null;
-    }
-    recSaveDir = await showDirectoryPicker({ id: "recSave", mode: "readwrite", startIn: "videos" });
+    if (!prev) prev = await recDirLoad();
+  } catch (e) {}
+  try {
+    recSaveDir = await showDirectoryPicker({ id: "recSave", mode: "readwrite", startIn: prev || "videos" });
     await recDirStore(recSaveDir);
-  } catch (e) { recSaveDir = null; } // キャンセル等は従来のダウンロードにする
+  } catch (e) { recSaveDir = null; } // キャンセル等は従来のダウンロードにする（前回のフォルダへは勝手に書かない）
 }
 // 録画1回ごとのサブフォルダ（選んだフォルダ/YYYYMMDD/HHMM_録画[(2)]）。同時録画・声のWAVも全部ここへ入る
-let recSessionDir = null, recSessionDirPending = null, recSessionDirLabel = "";
+let recSessionDir = null, recSessionDirPending = null, recSessionDirLabel = "", recSessionStartedAt = null;
 function startRecSession(startedAt) {
   recSessionDir = null;
   ensureRecSaveDir(); // クリック中に同期的に呼ぶ（awaitより前）
@@ -5648,7 +5648,29 @@ async function writeToRecSaveDir(blob, fileName) {
   } catch (e) { console.warn("保存フォルダへ書けません", e); return null; }
 }
 
+// 「保存中」の表示：停止してから、全部のファイルを書き終えるまで。完了後は数秒だけ「保存しました」
+let recSaveTasks = 0, recSaveInflight = 0, recSaveDoneCount = 0, recSaveLastPlace = "", recSaveDoneTimer = null;
+function recSaveTaskDone() { recSaveTasks = Math.max(0, recSaveTasks - 1); updateRecSavingChip(); }
+function updateRecSavingChip() {
+  const chip = document.getElementById("recSavingChip");
+  if (!chip) return;
+  clearTimeout(recSaveDoneTimer);
+  if (recSaveTasks > 0 || recSaveInflight > 0) {
+    chip.className = "chip recSaving";
+    chip.textContent = `💾 保存中…（${recSaveDoneCount}件 保存済み）閉じないでください`;
+    chip.style.display = "inline-block";
+  } else if (recSaveDoneCount > 0) {
+    chip.className = "chip recSaved";
+    chip.textContent = `✅ 保存しました（${recSaveDoneCount}件${recSaveLastPlace ? "・" + recSaveLastPlace : ""}）`;
+    chip.style.display = "inline-block";
+    recSaveDoneTimer = setTimeout(() => { chip.style.display = "none"; recSaveDoneCount = 0; }, 8000);
+  } else chip.style.display = "none";
+}
 async function addRecordingDownload(blob, fileName, label) {
+  recSaveInflight++; updateRecSavingChip();
+  try { await addRecordingDownload0(blob, fileName, label); } finally { recSaveInflight--; recSaveDoneCount++; updateRecSavingChip(); }
+}
+async function addRecordingDownload0(blob, fileName, label) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = fileName;
@@ -5657,6 +5679,7 @@ async function addRecordingDownload(blob, fileName, label) {
   await recSaveDirPending; // 保存先フォルダを選んでいる最中ならそれを待つ
   await recSessionDirPending;
   const saved = await writeToRecSaveDir(blob, fileName);
+  recSaveLastPlace = saved ? (recSessionDir ? recSessionDirLabel : recSaveDir.name) : "ダウンロード";
   if (saved) { a.textContent = `📥 ${saved}（${label}・${recSessionDir ? recSessionDirLabel : recSaveDir.name}に保存済み。押すと取り直し）`; return; }
   a.click(); // 自動でダウンロードする（リンクは取り直し用に残す）
 }
@@ -6141,11 +6164,15 @@ async function wavWithFixedHeader(file) {
 }
 
 function stopRecording() {
-  recordingEndedAt = new Date(); // 同時録画のファイルは全部同じ終了時刻にする
+  startRecSession(recSessionStartedAt || new Date()); // 保存先フォルダを選ぶ（クリック中に同期的に呼ぶ）
+  recordingEndedAt = new Date();
+  // 保存が終わるまで「保存中」を出す（MP4ごと・声のWAVのまとめで1つずつ数える）
+  recSaveTasks += activeRecorders.filter((r) => r.recorder.state !== "inactive").length + (voiceRec ? 1 : 0);
+  updateRecSavingChip(); // 同時録画のファイルは全部同じ終了時刻にする
   for (const r of activeRecorders) {
     if (r.recorder.state !== "inactive") r.recorder.stop(); // 後片付けは全部のonstopが終わったところで行う
   }
-  if (voiceRec) stopVoiceRecording(recordingEndedAt).catch((e) => console.warn("人ごとの声の停止に失敗", e));
+  if (voiceRec) stopVoiceRecording(recordingEndedAt).catch((e) => console.warn("人ごとの声の停止に失敗", e)).finally(() => recSaveTaskDone());
   recBtn.textContent = "● 録画開始";
   recIndicator.style.display = "none";
 }
