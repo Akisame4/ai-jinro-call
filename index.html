@@ -157,6 +157,7 @@
   .tile .mbBadge .pbIcon.pbO { border: 0.1em solid currentColor; border-radius: 50%; }
   .tile .mbBadge .pbIcon.pbX::before, .tile .mbBadge .pbIcon.pbX::after { content: ""; position: absolute; left: 50%; top: 50%; width: 0.82em; height: 0.1em; margin: -0.05em 0 0 -0.41em; background: currentColor; border-radius: 0.05em; transform: rotate(45deg); }
   .tile .mbBadge .pbIcon.pbX::after { transform: rotate(-45deg); }
+  .tile .mbBadge .scoreNum { color: #fff; }
   .tile .mbBadge.dragging, .tile .diceBadge.dragging { outline: 2px dashed #ffd54f; }
   .tile .mbBadge .maru { color: #ff5252; }
   .tile .mbBadge .batsu { color: #4fa3ff; }
@@ -769,6 +770,12 @@
             <h3>配置エリアに出すもの（この端末だけ）</h3>
             <label class="switchRow">早押しの演出<input type="checkbox" class="mirrorOf" data-of="buzzFxToggle" checked></label>
             <label class="switchRow">○×をカメラに<input type="checkbox" class="mirrorOf" data-of="mbBadgeToggle" checked></label>
+            <label class="switchRow" title="カメラに出す中身。「点数だけ」は○×の印のかわりに、その人の点数の数字だけを出します（この端末だけ）">カメラに出す中身
+              <select id="mbBadgeMode"><option value="marks">○×の印</option><option value="score">点数だけ</option></select></label>
+            <details class="fold" id="mbBadgePeopleBox"><summary>カメラに出す人</summary>
+              <div id="mbBadgePeople" style="display:flex; flex-direction:column; gap:2px; margin-top:4px;"></div>
+              <div class="hint">チェックを外した人のカメラには○×・点数を出しません（この端末だけ）。観戦者は最初から出ません。</div>
+            </details>
           </div>
         </section>
 
@@ -1225,6 +1232,9 @@ let gridSnapEnabled = localStorage.getItem("aiJinroGridSnap") === "1";
 let gridLinesShown = localStorage.getItem("aiJinroGridLines") === "1";
 let showBuzzFx = localStorage.getItem("showBuzzFx") !== "0"; // 早押しの演出（カットイン・○×・回答者の金枠）を配置エリアに出すか。既定はON
 let showDiceFx = localStorage.getItem("showDiceFx") !== "0"; // サイコロの出目を配置エリアに出すか。既定はON
+let mbBadgeMode = localStorage.getItem("mbBadgeMode") === "score" ? "score" : "marks"; // カメラの中身：○×の印／点数だけ
+let mbBadgeHidden = {}; // 出さない人（fbKey(名前)→true）。この端末だけ
+try { mbBadgeHidden = JSON.parse(localStorage.getItem("mbBadgeHidden") || "{}") || {}; } catch { mbBadgeHidden = {}; }
 let showMbBadge = localStorage.getItem("showMbBadge") !== "0"; // ○×制の各自の○×をカメラタイルに出すか。既定はON
 let showDiceBadge = localStorage.getItem("showDiceBadge") !== "0"; // 各自が最後に振った出目をカメラタイルに出すか。既定はON
 function gridStepXPct() { return 100 / gridSnapCols; }
@@ -1899,6 +1909,13 @@ mbBadgeToggle.addEventListener("change", () => {
   localStorage.setItem("showMbBadge", showMbBadge ? "1" : "0");
   videoGrid.classList.toggle("hideMbBadge", !showMbBadge);
   updateDiceBadges();
+});
+const mbBadgeModeSel = document.getElementById("mbBadgeMode");
+mbBadgeModeSel.value = mbBadgeMode;
+mbBadgeModeSel.addEventListener("change", () => {
+  mbBadgeMode = mbBadgeModeSel.value === "score" ? "score" : "marks";
+  localStorage.setItem("mbBadgeMode", mbBadgeMode);
+  updateMbBadges();
 });
 diceBadgeToggle.checked = showDiceBadge;
 videoGrid.classList.toggle("hideDiceBadge", !showDiceBadge);
@@ -7031,14 +7048,47 @@ function pointsBadgeHtml(st) {
   const row = (n, shape, cls) => `<div><span class="pbIcon pb${shape.toUpperCase()} ${n ? cls : "empty"}" data-shape="${shape}"></span><span class="${n ? cls : "empty"}">${n}</span></div>`;
   return row(st.correct, "o", "maru") + row(st.wrong, "x", "batsu");
 }
+// 「点数だけ」表示：その人（チーム戦ならチーム）の点数の数字だけ。勝ち抜け・失格の札は出さない
+function scoreOnlyBadgeHtml(st) {
+  return `<div><span class="scoreNum">${st.points}</span></div>`;
+}
+// 「カメラに出す人」のチェック一覧（参加者の入退室・名前が変わったときだけ作り直す）
+let mbPeopleSig = "";
+function renderMbBadgePeople() {
+  const box = document.getElementById("mbBadgePeople");
+  if (!box) return;
+  const list = Object.values(members).filter((m) => m && m.name && !m.buzzSpectator);
+  const sig = list.map((m) => m.name).join("\n") + "|" + list.map((m) => (mbBadgeHidden[fbKey(m.name)] ? 1 : 0)).join("");
+  if (sig === mbPeopleSig) return;
+  mbPeopleSig = sig;
+  box.innerHTML = "";
+  for (const m of list) {
+    const lab = document.createElement("label");
+    lab.className = "switchRow";
+    lab.append(document.createTextNode(m.name));
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = !mbBadgeHidden[fbKey(m.name)];
+    cb.addEventListener("change", () => {
+      if (cb.checked) delete mbBadgeHidden[fbKey(m.name)]; else mbBadgeHidden[fbKey(m.name)] = true;
+      localStorage.setItem("mbBadgeHidden", JSON.stringify(mbBadgeHidden));
+      mbPeopleSig = "";
+      updateMbBadges();
+    });
+    lab.append(cb);
+    box.append(lab);
+  }
+}
 function updateMbBadges() {
   const on = !!buzzConfig.enabled;
   const mb = buzzIsMarubatsu();
+  const scoreOnly = mbBadgeMode === "score";
+  renderMbBadgePeople();
   videoGrid.querySelectorAll(".tile").forEach((tile) => {
     const id = tile.id.slice(5); // "tile-"の後ろ
     const member = members[id];
     let badge = tile.querySelector(".mbBadge");
-    const show = on && !!member && !member.buzzSpectator;
+    const show = on && !!member && !member.buzzSpectator && !mbBadgeHidden[fbKey(member.name)];
     if (!show) { if (badge) badge.classList.remove("show"); return; }
     if (!badge) {
       badge = tile.ownerDocument.createElement("div");
@@ -7046,11 +7096,12 @@ function updateMbBadges() {
       tile.appendChild(badge);
       makeTileBadgeDraggable(badge, tile, mbBadgeKind);
     }
-    badge.classList.toggle("pointsMode", !mb);
-    badge.title = `ドラッグで移動（ダブルクリックで${mb ? "右上" : "右下"}に戻す）`;
+    badge.classList.toggle("pointsMode", !mb || scoreOnly);
+    badge.classList.toggle("scoreOnly", scoreOnly);
+    badge.title = `ドラッグで移動（ダブルクリックで${mb && !scoreOnly ? "右上" : "右下"}に戻す）`;
     badge.dataset.name = member.name;
     const st = buzzEntityStats(buzzEntityOf(id));
-    const html = mb ? mbBadgeHtml(st) : pointsBadgeHtml(st);
+    const html = scoreOnly ? scoreOnlyBadgeHtml(st) : mb ? mbBadgeHtml(st) : pointsBadgeHtml(st);
     if (badge.innerHTML !== html) badge.innerHTML = html;
     badge.classList.add("show");
     applyBadgeKindPos(badge, mbBadgeKind);
