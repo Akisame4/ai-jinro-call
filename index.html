@@ -5629,7 +5629,14 @@ function startRecSession(startedAt) {
     } catch (e) { console.warn("録画用サブフォルダを作れません", e); }
   })();
 }
-async function writeToRecSaveDir(blob, fileName) {
+// 保存先へ書くのは1ファイルずつ順番に（UC報告 2026-12-22：HDDへ9本を同時に書くと、ディスクが取り合いになって数倍遅かった）
+let recWriteChain = Promise.resolve();
+function writeToRecSaveDir(blob, fileName) {
+  const p = recWriteChain.then(() => writeToRecSaveDir0(blob, fileName));
+  recWriteChain = p.catch(() => {});
+  return p;
+}
+async function writeToRecSaveDir0(blob, fileName) {
   if (!recSaveDir) return null;
   try {
     if ((await recSaveDir.queryPermission({ mode: "readwrite" })) !== "granted") return null;
@@ -5657,7 +5664,7 @@ function updateRecSavingChip() {
   clearTimeout(recSaveDoneTimer);
   if (recSaveTasks > 0 || recSaveInflight > 0) {
     chip.className = "chip recSaving";
-    chip.textContent = `💾 保存中…（${recSaveDoneCount}件 保存済み）閉じないでください`;
+    chip.textContent = `💾 保存中…（${recSaveDoneCount}件 完了・残り${recSaveInflight}件。1本ずつ書きます）閉じないでください`;
     chip.style.display = "inline-block";
   } else if (recSaveDoneCount > 0) {
     chip.className = "chip recSaved";
