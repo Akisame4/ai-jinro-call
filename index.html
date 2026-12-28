@@ -943,7 +943,7 @@
           <div class="paneHead"><h2>録画</h2></div>
           <div class="card" id="recControls">
             <h3>録るもの</h3>
-            <span class="hint">下のバーの「録るもの」で選びます（同時に録れます）。レイアウト全体＝合成映像＋全員の音声／自分のカメラ・自分のPC画面＝音声は自分の声のみ（PC画面は録画開始時に画面を選ぶ）／システム音(WAV)＝このPCで鳴っている画面・ゲームの音だけ（録画開始時に「画面全体」を選び、「システムの音声を共有」をON）</span>
+            <span class="hint">下のバーの「録るもの」で選びます（同時に録れます）。レイアウト全体＝合成映像＋全員の音声／自分のカメラ・自分のPC画面＝音声は自分の声のみ（PC画面は録画開始時に画面を選ぶ）／システム音(WAV)＝このツールの効果音（早押し・正解・サイコロなど）とイントロクイズの曲だけ（声やほかのアプリの音は入らない。画面の選択は不要。曲は、曲を流している人のPCで録ったときだけ入る）</span>
           </div>
           <label class="checkRow"><input type="checkbox" id="recSystemAudioCheckbox"><span>レイアウト全体の音声はシステム音声（Discord通話など）を使う</span></label>
           <span class="hint" id="recSystemAudioHint" style="display:none;">録画開始時に出る画面共有ダイアログで「画面全体」を選び、「システムの音声を共有」にチェックを入れてください（Discordなど、このアプリの外で鳴っている音＋自分のマイク（ノイズ抑制後）を両方録音します）</span>
@@ -978,7 +978,7 @@
       <label title="自分のカメラの映像。音声は自分の声のみ"><input type="checkbox" id="recTargetSelf"> 自分のカメラ</label>
       <label title="録画開始時に画面を選びます。音声は自分の声のみ"><input type="checkbox" id="recTargetScreen"> 自分のPC画面</label>
       <label title="参加者ひとりずつの声を、別々のWAVファイル（48kHz・16bit・モノラル）で保存します。全員のファイルが同じ長さ・同じ開始位置になります（編集ソフトで人ごとに音量を調整する用）"><input type="checkbox" id="recTargetVoices"> 人ごとの声(WAV)</label>
-      <label title="このPCで鳴っている音（画面・ゲームの音）だけを、WAVファイル（48kHz・16bit・ステレオ）で保存します。録画開始時に出る画面共有ダイアログで「画面全体」を選び、「システムの音声を共有」をONにしてください"><input type="checkbox" id="recTargetSystem"> システム音(WAV)</label>
+      <label title="このツールが鳴らす音（早押し・正解／不正解・サイコロの効果音、このPCで流すイントロクイズの曲）だけを、WAVファイル（48kHz・16bit・ステレオ）で保存します。声やDiscordなどほかのアプリの音は入りません。ほかの録画と開始位置・長さがそろいます"><input type="checkbox" id="recTargetSystem"> システム音(WAV)</label>
     </span>
     <button id="recBtn">● 録画開始</button>
 
@@ -1130,6 +1130,7 @@ function isScreenVideoId(videoId) { return /-screen\d*$/.test(videoId); }
 let activeRecorders = []; // 同時に回している録画 { recorder, chunks, kind }
 let audioCtx = null;
 let audioDest = null;
+let toolSoundBus = null; // このツールが鳴らす音（効果音・イントロ曲）だけの合流点。「システム音(WAV)」の録音元
 const audioSourceNodes = new Map(); // id -> MediaStreamAudioSourceNode
 let voiceRec = null; // 人ごとの声（WAV）の録音中の状態（録っていないときはnull）。prepareVoiceRecording参照
 let recordCanvas = null;
@@ -5031,30 +5032,25 @@ function ensureAudioGraph() {
   if (!audioCtx) {
     audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 48000 });
     audioDest = audioCtx.createMediaStreamDestination();
+    toolSoundBus = audioCtx.createGain();
     loadBuzzJudgeSounds();
   }
+}
+// このツールが鳴らす音は必ずここを通す：スピーカー・全員の音声（レイアウト全体の録画）・「システム音(WAV)」の3つへ出す
+function connectToolSound(node) {
+  node.connect(audioCtx.destination);
+  node.connect(audioDest);
+  node.connect(toolSoundBus);
 }
 function connectAudioSource(id, stream) {
   ensureAudioGraph();
   if (audioSourceNodes.has(id) || !stream.getAudioTracks().length) return;
   try {
     const src = audioCtx.createMediaStreamSource(stream);
-    if (!(recOwnScreensOffMix && isOwnScreenSource(id))) src.connect(audioDest);
+    src.connect(audioDest);
     audioSourceNodes.set(id, src);
     voiceRecOnSource(id, src); // 人ごとの声（WAV）を録音中なら、この音もすぐ録り始める
   } catch (e) { console.warn("audio graph connect failed", e); }
-}
-// 「システム音声を使う」＋「システム音(WAV)」の録画中は、自分が共有している画面の音がシステム音声と二重になるので
-// 全員の音声（audioDest）から外しておく（録画が終わったら戻す）
-let recOwnScreensOffMix = false;
-function isOwnScreenSource(id) { return !!myId && id.startsWith(`${myId}-screen`); }
-function setOwnScreensOffMix(off) {
-  if (recOwnScreensOffMix === off) return;
-  recOwnScreensOffMix = off;
-  for (const [id, src] of audioSourceNodes) {
-    if (!isOwnScreenSource(id)) continue;
-    try { off ? src.disconnect(audioDest) : src.connect(audioDest); } catch (e) {}
-  }
 }
 function disconnectAudioSource(id) {
   stopPeerBoost(id);
@@ -5419,7 +5415,7 @@ async function startRecording() {
     document.getElementById("recTargetScreen").checked && "screen"
   ].filter(Boolean);
   const wantVoices = document.getElementById("recTargetVoices").checked; // 人ごとの声（WAV）。MP4の録画とは別に横で録る
-  const wantSystemWav = document.getElementById("recTargetSystem").checked; // システム音（画面・ゲームの音）だけのWAV。これも横で録る
+  const wantSystemWav = document.getElementById("recTargetSystem").checked; // このツールの効果音・曲だけのWAV。これも横で録る（画面共有のダイアログは要らない）
   if (!kinds.length && !wantVoices && !wantSystemWav) { alert("録画する対象を1つ以上チェックしてください"); return; }
   recSessionStartedAt = new Date(); // 保存先は停止のクリックで選ぶ（UC要望 2026-12-22）。サブフォルダ名の時刻に使う
   // システム音声はレイアウト全体の録画にだけ使う（個人録画は自分の声だけ）
@@ -5429,19 +5425,15 @@ async function startRecording() {
 
   // PC画面の録画・システム音声はどちらも画面共有ダイアログから取るので、1回の選択で両方に使う
   let displayStream = null;
-  const needSystemAudio = useSystemAudio || wantSystemWav;
-  if (kinds.includes("screen") || needSystemAudio) {
+  if (kinds.includes("screen") || useSystemAudio) {
     try {
       displayStream = await navigator.mediaDevices.getDisplayMedia({
-        video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } },
-        // システム音のWAV用：声向けの加工をかけず、このページ自身の音（通話の相手の声など）を除く（restrictOwnAudio対応ブラウザのみ）
-        audio: wantSystemWav ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false, restrictOwnAudio: true } : useSystemAudio,
-        ...(wantSystemWav ? { systemAudio: "include" } : {})
+        video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } }, audio: useSystemAudio
       });
     } catch (e) {
       return; // キャンセル
     }
-    if (needSystemAudio && !displayStream.getAudioTracks().length) {
+    if (useSystemAudio && !displayStream.getAudioTracks().length) {
       alert("システム音声を取得できませんでした。画面共有ダイアログで「画面全体」を選び、「システムの音声を共有」にチェックを入れてください");
       displayStream.getTracks().forEach((t) => t.stop());
       return;
@@ -5450,8 +5442,6 @@ async function startRecording() {
     systemAudioStream = displayStream;
   }
   const sysTrack = displayStream?.getAudioTracks()[0] || null;
-  // このページの音（相手の声・効果音）を除いて取れているか。除けているなら、レイアウト全体の音声には全員の音声を足して補う
-  const sysExcludesCall = wantSystemWav && sysTrack?.getSettings().restrictOwnAudio === true;
   // ノイズ抑制後の自分のマイク（生のマイク音声だと、実際に相手に届く音と違うものを録ってしまうため）
   const micTrack = outgoingAudioTrack || localStream.getAudioTracks()[0] || null;
   // 個人録画（自分のカメラ／PC画面）は通話音声を入れず、自分の声だけにする（曲・システム音声も混ぜない）
@@ -5474,11 +5464,7 @@ async function startRecording() {
       drawRecordFrame();
       videoTracks = recordCanvas.captureStream(30).getVideoTracks();
       // システム音声（Discord等の相手の声）には自分の声は含まれないので、自分のマイクを合成する
-      // （システム音のWAVも録るときはシステム音声から通話の音が抜けているので、マイクの代わりに全員の音声を足す）
-      if (useSystemAudio && sysExcludesCall) setOwnScreensOffMix(true);
-      audioTracks = useSystemAudio
-        ? mix([sysTrack, sysExcludesCall ? audioDest.stream.getAudioTracks()[0] : micTrack])
-        : audioDest.stream.getAudioTracks();
+      audioTracks = useSystemAudio ? mix([sysTrack, micTrack]) : audioDest.stream.getAudioTracks();
     } else if (kind === "self") {
       videoTracks = [localStream.getVideoTracks()[0]].filter(Boolean);
       audioTracks = [ownVoice].filter(Boolean);
@@ -5551,12 +5537,12 @@ async function startRecording() {
     try {
       voicePrep = await prepareVoiceRecording(sessionId);
       voicePrep.wantVoices = wantVoices;
-      voicePrep.sysTrack = wantSystemWav ? sysTrack : null;
+      voicePrep.wantSystem = wantSystemWav;
     } catch (e) {
       console.warn("WAVの録音を準備できません", e);
       const names = [wantVoices && "人ごとの声(WAV)", wantSystemWav && "システム音(WAV)"].filter(Boolean).map((n) => `「${n}」`).join("");
       alert(`このブラウザでは${names}を録音できません` + (kinds.length ? "。ほかの録画はそのまま始めます" : ""));
-      if (!kinds.length) { finishRecordingSession(); return; }
+      if (!kinds.length) return;
     }
   }
   activeRecorders = recs;
@@ -5566,14 +5552,13 @@ async function startRecording() {
   // 画面の選択を「共有を停止」で終えたら、録画全体も止める
   displayStream?.getVideoTracks()[0]?.addEventListener("ended", () => { if (activeRecorders.length) stopRecording(); });
   recBtn.textContent = "■ 録画停止";
-  recIndicator.textContent = `● 録画中（${[...kinds, ...(voicePrep?.wantVoices ? ["voice"] : []), ...(voicePrep?.sysTrack ? ["system"] : [])].map((k) => REC_KIND_LABELS[k]).join("・")}）`;
+  recIndicator.textContent = `● 録画中（${[...kinds, ...(voicePrep?.wantVoices ? ["voice"] : []), ...(voicePrep?.wantSystem ? ["system"] : [])].map((k) => REC_KIND_LABELS[k]).join("・")}）`;
   recIndicator.style.display = "inline-block";
 }
 
 function finishRecordingSession() {
   if (recordLoopId) { recordLoopWin.cancelAnimationFrame(recordLoopId); recordLoopId = null; }
   if (systemAudioStream) { systemAudioStream.getTracks().forEach((t) => t.stop()); systemAudioStream = null; }
-  setOwnScreensOffMix(false);
   activeRecorders = [];
 }
 
@@ -5928,7 +5913,7 @@ function showRecoveryBanner(items) {
 // - 全ファイルを録画開始の瞬間から停止の瞬間までの同じ長さにそろえる（途中で入った人・抜けていた間は無音で埋める）。
 //   書く位置はAudioContextのサンプル番号で決めるので、ファイル同士はサンプル単位でそろう
 // - 人の区別は名前（入り直してpeerIdが変わっても同じファイルに続ける）
-// - 「システム音(WAV)」も同じ仕組みで録る（vr.sysTrack、tapIdは"system"）。これだけステレオ。声だけ・システム音だけでも録れる
+// - 「システム音(WAV)」も同じ仕組みで録る（録音元は toolSoundBus、tapIdは"system"）。これだけステレオ。声だけ・システム音だけでも録れる
 // - AudioWorklet（voice-tap）が100msずつ16bitにしてWorkerへ送り、Workerが OPFS の rec/ に位置を指定して書く。
 //   MP4と同じく recFiles・Web Lock を使うので、落ちたら次に開いたときに復元できる（ヘッダーは3秒ごとに書き直す）
 const VOICE_TAP_SRC = `
@@ -6071,17 +6056,12 @@ async function prepareVoiceRecording(sessionId) {
   const sink = audioCtx.createGain();
   sink.gain.value = 0;
   sink.connect(audioCtx.destination);
-  return { sessionId, worker, call, sink, sr: audioCtx.sampleRate, startFrame: 0, tracks: new Map(), taps: new Map(), detaching: [], pollId: null, wantVoices: true, sysTrack: null };
+  return { sessionId, worker, call, sink, sr: audioCtx.sampleRate, startFrame: 0, tracks: new Map(), taps: new Map(), detaching: [], pollId: null, wantVoices: true, wantSystem: false };
 }
 function beginVoiceRecording(vr) {
   vr.startFrame = Math.round(audioCtx.currentTime * vr.sr);
   voiceRec = vr;
-  if (vr.sysTrack) {
-    voiceRecAttach(vr, "system", audioCtx.createMediaStreamSource(new MediaStream([vr.sysTrack])), voiceTrackInfoFor("system"));
-    // 途中で共有が終わると以降は無音になるので知らせる（ほかの録画は止めない）
-    const lost = () => { if (voiceRec === vr) recIndicator.textContent += "（⚠ システム音の取り込みが止まりました）"; };
-    if (vr.sysTrack.readyState === "ended") setTimeout(lost); else vr.sysTrack.addEventListener("ended", lost);
-  }
+  if (vr.wantSystem) voiceRecAttach(vr, "system", toolSoundBus, voiceTrackInfoFor("system"));
   if (!vr.wantVoices) return;
   for (const [id, src] of audioSourceNodes) voiceRecOnSource(id, src);
   voiceRecSyncSelf(vr);
@@ -6203,11 +6183,6 @@ async function stopVoiceRecording(endedAt) {
     t.releaseLock?.();
   }
   vr.worker.terminate();
-  // WAVだけの録画ではfinishRecordingSessionが呼ばれないので、ここで画面共有の取り込みを終える
-  if (vr.sysTrack) {
-    vr.sysTrack.stop();
-    if (!activeRecorders.length && systemAudioStream?.getAudioTracks()[0] === vr.sysTrack) systemAudioStream = null;
-  }
   try { vr.sink.disconnect(); } catch (e) {}
 }
 // 途中で終わった録音（復元）：ヘッダーの長さを実際のファイルの大きさに合わせる
@@ -6817,8 +6792,7 @@ function playBuzzSample(key) {
     if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
     const src = audioCtx.createBufferSource();
     src.buffer = buffer;
-    src.connect(audioCtx.destination);
-    src.connect(audioDest);
+    connectToolSound(src);
     src.start();
     return true;
   } catch (e) { console.warn("buzz sample failed", e); return false; }
@@ -6838,8 +6812,7 @@ function playBuzzTones(tones) {
       gain.gain.setValueAtTime(tone.g ?? 0.3, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + tone.d);
       osc.connect(gain);
-      gain.connect(audioCtx.destination);
-      gain.connect(audioDest);
+      connectToolSound(gain);
       osc.start(t);
       osc.stop(t + tone.d + 0.02);
       t += tone.d;
@@ -7310,8 +7283,7 @@ function getIntroBus() {
   ensureAudioGraph();
   if (!introBus) {
     introBus = audioCtx.createGain();
-    introBus.connect(audioCtx.destination); // 流している本人も聞こえるように
-    introBus.connect(audioDest);            // 合成録画にも入れる
+    connectToolSound(introBus); // 流している本人のスピーカーと録画に出す
     introGain = audioCtx.createGain();
     introGain.gain.value = introVolume.value / 100;
     introGain.connect(introBus);
@@ -8060,7 +8032,7 @@ const Dice3D = (() => {
         const src = audioCtx.createBufferSource(); src.buffer = buf;
         const bp = audioCtx.createBiquadFilter(); bp.type = "bandpass"; bp.frequency.value = 1500 + Math.random() * 2500; bp.Q.value = 1.1;
         const g = audioCtx.createGain(); g.gain.value = vol * 0.35;
-        src.connect(bp); bp.connect(g); g.connect(audioCtx.destination); g.connect(audioDest); src.start(t);
+        src.connect(bp); bp.connect(g); connectToolSound(g); src.start(t);
       } catch (e) {}
     }
 
